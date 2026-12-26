@@ -1,0 +1,15 @@
+{
+  "name": "askthenbuild",
+  "owner": {
+    "name": "tastanmert",
+    "url": "https://github.com/tastanmert"
+  },
+  "description": "Claude Code asks you about an unclear request before it changes a file.",
+  "plugins": [
+    {
+      "name": "askthenbuild",
+      "source": "./",
+      "version": "0.1.0"
+    }
+  ]
+}

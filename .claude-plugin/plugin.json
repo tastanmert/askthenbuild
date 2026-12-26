@@ -1,0 +1,38 @@
+{
+  "name": "askthenbuild",
+  "version": "0.1.0",
+  "description": "Claude Code asks you about an unclear request, or tells you in one line why it is clear, before it changes a file.",
+  "author": {
+    "name": "tastanmert",
+    "url": "https://github.com/tastanmert"
+  },
+  "repository": "https://github.com/tastanmert/askthenbuild",
+  "license": "MIT",
+  "keywords": ["hooks", "clarifying-questions", "requirements"],
+  "userConfig": {
+    "note_label": {
+      "type": "string",
+      "title": "Note label",
+      "description": "The word Claude puts before its one-line note when your request is already clear.",
+      "default": "Clear"
+    },
+    "skip_phrase": {
+      "type": "string",
+      "title": "Skip phrase",
+      "description": "Write this anywhere in a request to let Claude start without asking. Separate several phrases with a comma.",
+      "default": "don't ask"
+    },
+    "free_paths": {
+      "type": "string",
+      "title": "Free folders",
+      "description": "Folders where Claude may write at any time, separated by commas. Temporary folders are always free.",
+      "default": ""
+    },
+    "connectors": {
+      "type": "boolean",
+      "title": "Include connectors",
+      "description": "Also hold back claude.ai connector tools that create, change or delete something.",
+      "default": true
+    }
+  }
+}
