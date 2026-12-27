@@ -23,6 +23,7 @@ REMOTE = re.compile(r"\bgh\s+(pr|release|repo|issue)\s+(create|merge|close|edit|
                     r"|\bsupabase\s+(db\s+push|functions\s+deploy)\b")
 CD = re.compile(r"""(?:^|(?<=[;&|\n(]))\s*cd\s+("[^"]+"|'[^']+'|[^\s;&|)]+)""")
 NOTE_WAIT = 2.0
+NO_ANSWER = re.compile(r"\[(?:No preference\]|User dismissed|User did not answer)")
 AUTO = re.compile(r"<(task-notification|ci-monitor-event|side-sessions-event|relay|wake|project|"
                   r"local-command|command-|bash-)", re.I)
 APPROVALS = (r"(?:yes|yep|yeah|ok|okay|sure|go|go ahead|do it|continue|proceed|approved|sounds good|looks good|"
@@ -197,6 +198,25 @@ def gated(data):
     return False
 
 
+def answered(response):
+    """True when the user really answered at least one question on the card."""
+    if not isinstance(response, dict):
+        return bool(response)
+    if response.get("afkTimeoutMs"):
+        return False  # Nobody was there; the card closed by itself.
+    if str(response.get("response") or "").strip():
+        return True
+    notes = response.get("annotations") or {}
+    for question, answer in (response.get("answers") or {}).items():
+        note = notes.get(question) or {}
+        text = " ".join(map(str, answer)) if isinstance(answer, list) else str(answer or "")
+        if str(note.get("notes") or "").strip():
+            return True
+        if text.strip() and not note.get("unanswered") and not NO_ANSWER.match(text.strip()):
+            return True
+    return False
+
+
 def emit(event, **fields):
     print(json.dumps({"hookSpecificOutput": {"hookEventName": event, **fields}}))
 
@@ -235,7 +255,8 @@ def main():
     if state["open"]:
         return
     if event == "PostToolUse" and data.get("tool_name") in OPEN_TOOLS:
-        save(path, {**state, "open": True})
+        if data["tool_name"] != "AskUserQuestion" or answered(data.get("tool_response")):
+            save(path, {**state, "open": True})
     elif event == "PreToolUse" and gated(data):
         note = re.compile(rf"^[ \t*_>`\-]*{re.escape(label)}[*_`]*:[*_`]*[ \t]*\S.{{14,}}", re.M)
         # The transcript can lag behind a visible response.

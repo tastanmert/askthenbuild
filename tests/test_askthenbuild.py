@@ -81,10 +81,29 @@ class AskThenBuildTest(unittest.TestCase):
             with self.subTest(tool=tool):
                 self.submit()
                 self.assertTrue(self.denied())
-                self.hook("PostToolUse", tool_name=tool)
+                self.hook("PostToolUse", tool_name=tool, tool_response={"answers": {"Q?": "Yes"}})
                 self.assertFalse(self.denied())
         self.submit("Redesign settings")
         self.assertTrue(self.denied())
+
+    def test_only_a_real_answer_opens_gate(self):
+        def card(answer, **extra):
+            return {"questions": [], "answers": {"Which color?": answer}, **extra}
+        skipped = {"annotations": {"Which color?": {"unanswered": "skipped"}}}
+        mixed = {"answers": {"A?": "[No preference]", "B?": "Blue"}}
+        cases = [
+            (card("Blue"), False), (card(["Blue", "Red"]), False), (card("0"), False), (mixed, False),
+            ({"answers": {}, "response": "make it blue"}, False),
+            (card("", annotations={"Which color?": {"notes": "like the logo"}}), False),
+            ({"answers": {}}, True), ({}, True), (None, True), (card(""), True), (card("  "), True), (card([]), True),
+            (card("[No preference]"), True), (card("[User dismissed the question]"), True),
+            (card("Blue", **skipped), True), (card("Blue", afkTimeoutMs=60000), True),
+        ]
+        for response, closed in cases:
+            with self.subTest(response=response):
+                self.submit()
+                self.hook("PostToolUse", tool_name="AskUserQuestion", tool_response=response)
+                self.assertEqual(self.denied(), closed)
 
     def test_visible_note_after_request_opens_gate(self):
         self.note("Clear: A note from the previous request does not count.")

@@ -4,7 +4,7 @@ A Claude Code plugin that makes Claude settle the direction with you before it c
 
 When you send a new request, a gate closes. It opens when one of these happens:
 
-- Claude asks you a question and you answer it.
+- Claude asks you a question and you answer it. A question you skip or close, or one that times out, does not count.
 - You approve a plan in plan mode.
 - Claude writes one short line that says what it understood and why it has no question.
 
