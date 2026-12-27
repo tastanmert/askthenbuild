@@ -6,7 +6,7 @@ When you send a new request, a gate closes. It opens when one of these happens:
 
 - Claude asks you a question and you answer it. A question you skip or close, or one that times out, does not count.
 - You approve a plan in plan mode.
-- Claude writes one short line that says what it understood and why it has no question.
+- Claude writes one short line that says what it understood and why it has no question. It is told not to use this line for new behavior, a design direction, a deletion or a release you have not approved, and to ask instead.
 
 Until then, edits are refused. Reading, searching and running tests always work, so Claude can look at your code before it asks.
 
@@ -80,10 +80,10 @@ The skip phrase counts only at the end of a sentence or before a comma, so "don'
 
 - This is a working habit, not a security boundary. It recognises common ways to write a file from Bash. A script that writes files internally gets past it.
 - Claude can call an unclear request clear. You see the line, so you can stop it there.
-- It checks once per request. If the direction drifts halfway through, only the instructions Claude got at the start apply.
+- It checks once per request. Claude is told to stop and ask when a choice comes up later in the work, but the gate is already open by then and does not enforce it.
 - If you leave a session running and walk away, it may be waiting for your answer when you return. Use the skip phrase for those requests.
 - The hook reads the session transcript to find the line. If Claude Code changes that format, Claude may have to repeat the line or the gate may stop working.
-- Each new request adds about 900 characters of instructions to the context.
+- Each new request adds about 1,200 characters of instructions to the context.
 
 Tested on macOS. The unit tests also run on Linux. Windows is untested.
 

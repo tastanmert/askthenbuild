@@ -76,6 +76,11 @@ class AskThenBuildTest(unittest.TestCase):
         self.assertTrue(self.denied())
         self.assertTrue(self.denied())
 
+    def test_reminder_asks_about_unapproved_changes_and_later_choices(self):
+        context = self.submit()["additionalContext"]
+        for part in ("not enough for new behavior", "ask with the question card", "ask before you apply it"):
+            self.assertIn(part, context)
+
     def test_answer_or_plan_opens_gate_until_next_request(self):
         for tool in ("AskUserQuestion", "ExitPlanMode"):
             with self.subTest(tool=tool):

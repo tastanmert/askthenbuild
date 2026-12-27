@@ -42,7 +42,10 @@ CONTEXT = (
     "if you have one. If the request conflicts with an earlier decision or works against its own goal, stop, say why and "
     "ask. If the request is really clear, do not ask; write one visible line on its own, at most 150 characters, in the "
     "user's language but with this exact label: `{label}: <what you understood and why no question is needed>`. Longer "
-    "text may not reach the gate. Reading, searching and running tests are always allowed."
+    "text may not reach the gate. That line is not enough for new behavior, a design direction, a deletion or a release "
+    "that the user has not approved: ask with the question card. If a choice that changes what the user will see comes up "
+    "later, while you work, stop and ask before you apply it; do not report it afterwards. Do not ask what the request or "
+    "the code already answers. Reading, searching and running tests are always allowed."
 )
 SKIP_CONTEXT = ("askthenbuild: the user asked you to start without questions. List your assumptions at the end, "
                 "and still ask before anything that cannot be undone.")
