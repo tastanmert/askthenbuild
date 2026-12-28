@@ -28,12 +28,17 @@ class AskThenBuildTest(unittest.TestCase):
         self.transcript = self.home / "transcript.jsonl"
         self.transcript.touch()
         self.command = [sys.executable, "-I", str(HOOK)]
+        source = HOOK.read_text(encoding="utf-8")
         if self._testMethodName != "test_waits_for_late_transcript":
-            source = HOOK.read_text(encoding="utf-8")
             self.assertIn("NOTE_WAIT = 2.0", source)
-            shortened = self.home / HOOK.name
-            shortened.write_text(source.replace("NOTE_WAIT = 2.0", "NOTE_WAIT = 0.0"), encoding="utf-8")
-            self.command[-1] = str(shortened)
+            source = source.replace("NOTE_WAIT = 2.0", "NOTE_WAIT = 0.0")
+        self.assertIn("CALL_WAIT = 20.0", source)
+        wait = 2.0 if self._testMethodName in ("test_late_call_with_note",
+                                               "test_partial_transcript_line_waits_for_completion",
+                                               "test_call_without_note_refuses_before_note_wait") else 0.2
+        shortened = self.home / HOOK.name
+        shortened.write_text(source.replace("CALL_WAIT = 20.0", f"CALL_WAIT = {wait}"), encoding="utf-8")
+        self.command[-1] = str(shortened)
 
     def run_hook(self, raw, env=None):
         result = subprocess.run(self.command, input=raw, capture_output=True, text=True, timeout=5,
@@ -101,6 +106,10 @@ class AskThenBuildTest(unittest.TestCase):
         skipped = {"annotations": {"Which color?": {"unanswered": "skipped"}}}
         mixed = {"answers": {"A?": "[No preference]", "B?": "Blue"}}
         cases = [
+            (card("Not sure, show me an example please"), True),
+            (card("Emin değilim, örnek göster"), True),
+            (card("Not sure, show me an example", annotations={"Which color?": {"notes": "use blue"}}), False),
+            ({"answers": {"A?": "Not sure, show me an example", "B?": "Blue"}}, False),
             (card("Blue"), False), (card(["Blue", "Red"]), False), (card("0"), False), (mixed, False),
             ({"answers": {}, "response": "make it blue"}, False),
             (card("", annotations={"Which color?": {"notes": "like the logo"}}), False),
@@ -147,6 +156,154 @@ class AskThenBuildTest(unittest.TestCase):
         timer.start()
         self.addCleanup(timer.join)
         self.assertFalse(self.denied())
+
+    def test_late_call_with_note(self):
+        self.submit()
+        content = [{"type": "tool_use", "id": "own"},
+                   {"type": "text", "text": "Clear: The requested button color is specified."}]
+        timer = threading.Timer(0.7, self.note, ["ignored"], {"message": {"content": content}})
+        timer.start()
+        self.addCleanup(timer.join)
+        self.assertFalse(self.denied(extra={"tool_use_id": "own"}))
+
+    def test_call_without_note_refuses_before_note_wait(self):
+        self.submit()
+        self.note("ignored", message={"content": [{"type": "tool_use", "id": "own"}]})
+        started = time.monotonic()
+        self.assertTrue(self.denied(extra={"tool_use_id": "own"}))
+        self.assertLess(time.monotonic() - started, 1.5)
+
+    def test_missing_call_times_out(self):
+        self.submit()
+        self.note("ignored", message={"content": [{"type": "tool_use", "id": "own"}]}, isSidechain=True)
+        self.note("ignored", message={"content": [{"type": "tool_use", "id": "another"}]})
+        started = time.monotonic()
+        self.assertTrue(self.denied(extra={"tool_use_id": "own"}))
+        self.assertGreaterEqual(time.monotonic() - started, 0.2)
+
+    def test_partial_transcript_line_waits_for_completion(self):
+        self.submit()
+        content = [{"type": "text", "text": "Clear: The requested button color is specified."},
+                   {"type": "tool_use", "id": "own"}]
+        row = json.dumps({"type": "assistant", "message": {"content": content}})
+        self.transcript.write_text(row, encoding="utf-8")
+
+        def complete():
+            with self.transcript.open("a", encoding="utf-8") as stream:
+                stream.write("\n")
+
+        timer = threading.Timer(0.7, complete)
+        timer.start()
+        self.addCleanup(timer.join)
+        started = time.monotonic()
+        self.assertFalse(self.denied(extra={"tool_use_id": "own"}))
+        self.assertGreaterEqual(time.monotonic() - started, 0.6)
+
+    def test_agent_reports_and_cross_session_requests(self):
+        intro = "Another Claude session sent a message:\n  "
+        self.submit("Yes")
+        self.assertEqual(self.submit("<system-reminder>hidden</system-reminder>" + intro + "<agent-message>done"), {})
+        self.assertFalse(self.denied())
+        for prompt in (intro + "<cross-session-message>change this", "Explain <agent-message> here"):
+            self.submit("Yes")
+            self.assertIn("additionalContext", self.submit(prompt))
+            self.assertTrue(self.denied())
+
+    def test_stop_reminds_once_after_an_allowed_change(self):
+        self.assertEqual(self.hook("Stop"), {})
+        self.submit()
+        self.assertTrue(self.denied())
+        self.assertEqual(self.hook("Stop"), {})
+        self.hook("PostToolUse", tool_name="ExitPlanMode")
+        self.assertFalse(self.denied("Read"))
+        self.assertEqual(self.hook("Stop"), {})
+        self.assertFalse(self.denied())
+        for fields in ({"stop_hook_active": True}, {"background_tasks": [{"id": "task"}]},
+                       {"last_assistant_message": "Intro\n> - **My decisions:** done."},
+                       {"last_assistant_message": "  ### _MY DECISIONS_"}):
+            with self.subTest(fields=fields):
+                self.assertEqual(self.hook("Stop", **fields), {})
+        output = self.hook("Stop", background_tasks=[], stop_hook_active=False,
+                           last_assistant_message="I mentioned My decisions: in a sentence.")
+        self.assertIn("`My decisions:`", output["additionalContext"])
+        self.assertEqual(self.hook("Stop"), {})
+        self.submit()
+        self.assertEqual(self.hook("Stop"), {})
+        self.note("Clear: The requested button color is specified.")
+        self.assertFalse(self.denied())
+        self.assertIn("additionalContext", self.hook("Stop"))
+
+    def test_question_log_results(self):
+        self.env.update(CLAUDE_PLUGIN_OPTION_QUESTION_LOG="1", CLAUDE_PLUGIN_DATA=str(self.home / "data"))
+        self.hook("PostToolUse", tool_name="AskUserQuestion", tool_response={"questions": [{"question": "Fallback?"}]})
+        self.submit("Yes")
+        labels = ["Mavi (Önerilen)", "Kırmızı", "Yeşil", "Not sure, show me an example"]
+        cases = [
+            ("", {}, {}, "", "skipped"),
+            ("[No preference]", {}, {}, "[No preference]", "skipped"),
+            ("Kırmızı", {"unanswered": True}, {}, "Kırmızı", "skipped"),
+            ("Kırmızı", {"notes": "geç kaldım"}, {"afkTimeoutMs": 50}, "Kırmızı", "skipped"),
+            (labels[3] + " please", {}, {}, labels[3] + " please", "unsure"),
+            (labels[0], {}, {}, labels[0], "recommended"),
+            (labels[1], {}, {}, labels[1], "other"),
+            (labels[1:3], {}, {}, "Kırmızı, Yeşil", "other"),
+            ("Turuncu", {"notes": "logodaki gibi"}, {}, "Turuncu", "own"),
+            ("", {}, {"response": "Kırmızı"}, "Kırmızı", "own"),
+        ]
+        question = {"header": "Renk", "question": "Hangi renk?", "multiSelect": True,
+                    "options": [{"label": label} for label in labels]}
+        for answer, annotation, extra, expected_answer, expected_result in cases:
+            self.hook("PostToolUse", tool_name="AskUserQuestion",
+                tool_input={"questions": [question]}, prompt_id="p1",
+                tool_response={"answers": {"Hangi renk?": answer},
+                               "annotations": {"Hangi renk?": annotation}, **extra})
+        log = self.home / "data/questions.jsonl"
+        lines = log.read_text(encoding="utf-8").splitlines()
+        self.assertIn("Önerilen", lines[1])
+        rows = [json.loads(line) for line in lines]
+        self.assertEqual(len(rows), len(cases) + 1)
+        self.assertEqual((rows[0]["question"], rows[0]["prompt_id"], rows[0]["recommended"]),
+                         ("Fallback?", None, None))
+        self.assertEqual(log.stat().st_mode & 0o777, 0o600)
+        for row, (_, annotation, _, answer, result) in zip(rows[1:], cases):
+            with self.subTest(row=row):
+                self.assertRegex(row.pop("t"), r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$")
+                self.assertEqual(row, dict(session="s1", prompt_id="p1", event="question",
+                                           header="Renk", question="Hangi renk?", options=labels,
+                                           recommended=labels[0], answer=answer,
+                                           notes=annotation.get("notes"), result=result))
+
+    def test_gate_log_and_log_failure(self):
+        self.env["CLAUDE_PLUGIN_OPTION_QUESTION_LOG"] = "true"
+        self.submit()
+        self.assertTrue(self.denied(extra={"prompt_id": "p1"}))
+        line = "Clear: " + "x" * 320
+        self.note(line)
+        self.assertFalse(self.denied(extra={"prompt_id": "p1"}))
+        self.assertFalse(self.denied())
+        log = self.home / ".cache/askthenbuild/questions.jsonl"
+        refused, note = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual((refused["event"], refused["tool"], refused["prompt_id"], refused["waited"]),
+                         ("refused", "Edit", "p1", 0.0))
+        self.assertEqual((note["event"], note["text"], note["prompt_id"], note["waited"]),
+                         ("note", line[:300], "p1", 0.0))
+        log.unlink()
+        log.mkdir()
+        self.submit()
+        self.assertTrue(self.denied())
+        self.hook("PostToolUse", tool_name="AskUserQuestion",
+            tool_input={"questions": [{"question": "Q?"}]}, tool_response={"answers": {"Q?": "Red"}})
+        self.assertFalse(self.denied())
+        self.submit()
+        self.note(line)
+        self.assertFalse(self.denied())
+
+    def test_question_log_off_by_default(self):
+        self.submit()
+        self.hook("PostToolUse", tool_name="AskUserQuestion",
+                  tool_input={"questions": [{"question": "Q?"}]})
+        self.assertTrue(self.denied())
+        self.assertFalse((self.home / ".cache/askthenbuild/questions.jsonl").exists())
 
     def test_custom_label_is_cleaned_and_escaped(self):
         self.env["CLAUDE_PLUGIN_OPTION_NOTE_LABEL"] = " C++:  "
@@ -264,7 +421,7 @@ class AskThenBuildTest(unittest.TestCase):
         self.note("An existing transcript entry.")
         self.submit()
         self.assertEqual(json.loads((fallback / "s1.json").read_text(encoding="utf-8")),
-                         {"open": False, "offset": self.transcript.stat().st_size})
+                         {"open": False, "changed": False, "offset": self.transcript.stat().st_size})
         data = self.home / "plugin-data"
         directory = data / "state"
         directory.mkdir(parents=True)
@@ -381,6 +538,9 @@ class AskThenBuildTest(unittest.TestCase):
 
     def test_manifest_versions_and_matcher(self):
         hooks = json.loads((ROOT / "hooks/hooks.json").read_text(encoding="utf-8"))["hooks"]
+        self.assertEqual(hooks["PreToolUse"][0]["hooks"][0]["timeout"], 30)
+        self.assertNotIn("matcher", hooks["Stop"][0])
+        self.assertEqual(hooks["Stop"][0]["hooks"][0]["timeout"], 10)
         matcher = re.compile(hooks["PreToolUse"][0]["matcher"])
         cases = {
             "Edit": {"file_path": "a"}, "Write": {"file_path": "a"}, "MultiEdit": {"file_path": "a"},
@@ -396,6 +556,9 @@ class AskThenBuildTest(unittest.TestCase):
                                for name in ("plugin.json", "marketplace.json"))
         entry = next(item for item in marketplace["plugins"] if item["name"] == plugin["name"])
         self.assertEqual(plugin["version"], entry["version"])
+        option = plugin["userConfig"]["question_log"]
+        self.assertEqual(option["type"], "boolean")
+        self.assertIs(option["default"], False)
 
     def test_malformed_stdin_fails_open_without_output(self):
         for raw in ("", "{", "[]", "null",

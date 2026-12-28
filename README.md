@@ -10,6 +10,8 @@ When you send a new request, a gate closes. It opens when one of these happens:
 
 Until then, edits are refused. Reading, searching and running tests always work, so Claude can look at your code before it asks.
 
+Claude asks about choices that affect the result and offers concrete options when it can. For a question about taste, you can ask to see an example. After changing files, Claude ends with a `My decisions:` section listing the choices it made on its own and the alternatives.
+
 ```text
 You     Make the settings page nicer.
 
@@ -73,6 +75,7 @@ Change these in `/config`, or with `claude plugin configure askthenbuild`.
 | `skip_phrase` | `don't ask` | Lets Claude start without asking. Separate several with commas |
 | `free_paths` | empty | Folders where Claude may always write, separated by commas |
 | `connectors` | on | Also hold back connector tools |
+| `question_log` | off | Keeps the questions, your answers, the one-line notes and the refusals in `questions.jsonl` in the plugin's data folder, on this computer only |
 
 The skip phrase counts only at the end of a sentence or before a comma, so "don't ask for my email in the form" does not trigger it.
 
@@ -82,8 +85,8 @@ The skip phrase counts only at the end of a sentence or before a comma, so "don'
 - Claude can call an unclear request clear. You see the line, so you can stop it there.
 - It checks once per request. Claude is told to stop and ask when a choice comes up later in the work, but the gate is already open by then and does not enforce it.
 - If you leave a session running and walk away, it may be waiting for your answer when you return. Use the skip phrase for those requests.
-- The hook reads the session transcript to find the line. If Claude Code changes that format, Claude may have to repeat the line or the gate may stop working.
-- Each new request adds about 1,400 characters of instructions to the context.
+- The hook reads the session transcript to find the line. If Claude Code changes that format, Claude may have to repeat the line or the gate may stop working. In rare cases the hook may wait up to 20 seconds for the transcript.
+- Each new request adds about 2,300 characters of instructions to the context.
 
 Tested on macOS. The unit tests also run on Linux. Windows is untested.
 

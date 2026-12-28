@@ -33,6 +33,12 @@
       "title": "Include connectors",
       "description": "Also hold back claude.ai connector tools that create, change or delete something.",
       "default": true
+    },
+    "question_log": {
+      "type": "boolean",
+      "title": "Log questions",
+      "description": "Keep a local log of questions, answers, notes and gate decisions.",
+      "default": false
     }
   }
 }
