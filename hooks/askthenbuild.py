@@ -53,8 +53,11 @@ QUOTED = re.compile(r""" "[^"\n]*" | `[^`\n]*` | \u201c[^\u201d]*\u201d | \xab[^
 CONTEXT = (
     "askthenbuild: the gate is closed for this request. Before the first file change, settle the direction with the user. "
     "If the goal, what must stay as it is, what done looks like, or a matter of taste is unclear and would change the "
-    "result, look at the code first, then ask with AskUserQuestion: short questions with concrete options, the one that "
-    "matters most first, as many rounds as you need. Point out what the user has not thought of and offer a better idea "
+    "result, look at the code first, then ask. If you do not know what the change is for, ask that first, as one open "
+    "question in plain text with no suggested answers. Otherwise use AskUserQuestion: short questions with concrete "
+    "options, the one that matters most first, as many rounds as you need. Leave a question that depends on another open "
+    "answer for the next round. Say in one sentence what the answer changes, and what you would do yourself, so the user "
+    "can accept it as a whole. Point out what the user has not thought of and offer a better idea "
     "if you have one. If the request conflicts with an earlier decision or works against its own goal, stop, say why and "
     "ask. If the request is really clear, do not ask; write one visible line on its own, at most 150 characters, in the "
     "user's language but with this exact label: `{label}: <what you understood and why no question is needed>`. Longer "

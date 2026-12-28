@@ -80,7 +80,9 @@ class AskThenBuildTest(unittest.TestCase):
         context = self.submit()["additionalContext"]
         for part in ("not enough for new behavior", "ask with the question card", "ask before you apply it",
                      "only when you are about to change, delete or publish something",
-                     "never for reading, research or answers", "only once per request unless a change is refused"):
+                     "never for reading, research or answers", "only once per request unless a change is refused",
+                     "one open question in plain text with no suggested answers", "depends on another open answer",
+                     "what the answer changes", "what you would do yourself"):
             self.assertIn(part, context)
 
     def test_answer_or_plan_opens_gate_until_next_request(self):
