@@ -22,6 +22,22 @@ REMOTE = re.compile(r"\bgh\s+(pr|release|repo|issue)\s+(create|merge|close|edit|
                     r"|\bvercel\s+(deploy|--prod|env\s+(add|rm)|remove|promote|rollback)\b"
                     r"|\bsupabase\s+(db\s+push|functions\s+deploy)\b")
 CD = re.compile(r"""(?:^|(?<=[;&|\n(]))\s*cd\s+("[^"]+"|'[^']+'|[^\s;&|)]+)""")
+# Commands count only where a command can start, so searching for "npm publish" stays free.
+START = (r"(?:^|[;&|\n(]|\b(?:then|do))[ \t]*(?:(?:sudo(?:[ \t]+-u[ \t]+\S+|[ \t]+-(?!u[ \t])\S+)*"
+         r"|env|command|nohup|time|npx|bunx|pnpm[ \t]+dlx|\w+=\S*)[ \t]+)*")
+RISKY = re.compile(START + r"""(?:
+    git\s+(?:checkout\s(?:[^\n;&|]*\s)?(?:-f|--force|--|\.)(?!\S) | stash\b(?!\s+(?:list|show)\b)
+            | switch\s(?:[^\n;&|]*\s)?(?:-f|--force|--discard-changes)(?!\S)
+            | (?:branch|tag)\s(?:[^\n;&|]*\s)?(?:-[dD]|--delete)(?!\S) | worktree\s+remove\b)
+    | (?:npm|pnpm|yarn(?:\s+npm)?|bun|cargo)\s+publish\b(?![^\n;&|]*--dry-run)
+    | npm\s+unpublish\b | (?:python3?\s+-m\s+)?twine\s+upload\b | (?:gem|docker)\s+push\b
+    | (?:netlify|wrangler|firebase|fly)\s+deploy\b | gh\s+release\s+upload\b | vercel\s+rm\b
+    | supabase\s+(?:db\s+reset|functions\s+delete)\b)""", re.X)
+# These name their targets, so temporary folders stay free.
+FILE_VERB = re.compile(START + r"(rm|mv|cp|rsync|rmdir|unlink|truncate|shred)\s+([^\n;&|<>()]+)")
+FIND = re.compile(START + r"find\s+([^\n;&|]*)")
+FIND_DELETES = re.compile(r"\s-delete\b|\s-exec(?:dir)?\s+(?:sudo\s+)?rm\b")
+XARGS_RM = re.compile(r"\|\s*xargs\s+(?:-\S+\s+(?:(?:\d+|\{\})\s+)?)*(?:sudo\s+)?rm\b")
 NOTE_WAIT = 2.0
 NO_ANSWER = re.compile(r"\[(?:No preference\]|User dismissed|User did not answer)")
 AUTO = re.compile(r"<(task-notification|ci-monitor-event|side-sessions-event|relay|wake|project|"
@@ -42,7 +58,9 @@ CONTEXT = (
     "if you have one. If the request conflicts with an earlier decision or works against its own goal, stop, say why and "
     "ask. If the request is really clear, do not ask; write one visible line on its own, at most 150 characters, in the "
     "user's language but with this exact label: `{label}: <what you understood and why no question is needed>`. Longer "
-    "text may not reach the gate. That line is not enough for new behavior, a design direction, a deletion or a release "
+    "text may not reach the gate. Write it only when you are about to change, delete or publish something, never for "
+    "reading, research or answers, and only once per request unless a change is refused. "
+    "That line is not enough for new behavior, a design direction, a deletion or a release "
     "that the user has not approved: ask with the question card. If a choice that changes what the user will see comes up "
     "later, while you work, stop and ask before you apply it; do not report it afterwards. Do not ask what the request or "
     "the code already answers. Reading, searching and running tests are always allowed."
@@ -169,20 +187,36 @@ def script_writes(text, cwd, folders):
                for pattern in patterns for match in re.finditer(pattern, text))
 
 
+def file_targets(shell):
+    """Paths that rm, cp, find -delete and similar commands would change."""
+    targets = []
+    for verb, args in FILE_VERB.findall(shell):
+        if verb in ("truncate", "shred"):
+            args = re.sub(r"(?<!\S)(?:-[sn]|--size|--iterations)\s+\S+", "", args)
+        paths = [arg for arg in re.findall(r"\"[^\"]+\"|'[^']+'|\S+", args) if not arg.startswith("-")]
+        targets += paths[-1:] if verb in ("cp", "rsync") else paths
+    searches = [args for args in FIND.findall(shell) if FIND_DELETES.search(args)]
+    for match in XARGS_RM.finditer(shell):
+        source = FIND.match(re.split(r"[\n;&]", shell[:match.start()])[-1].strip())
+        searches.append(source[1] if source else "")
+    for args in searches:
+        targets += re.split(r"(?:^|\s)(?:-|!|\\?\()", args)[0].split() or ["."]
+    return targets
+
+
 def part_writes(shell, cwd, folders):
     path = r"""("[^"]+"|'[^']+'|[^\s;&|<>()]+)"""
     targets = re.findall(r"(?<![<>=\-&\d])(?:&|1)?>{1,2}\|?\s*" + path, shell)
     targets += re.findall(r"\btee\s+(?:-a\s+)?" + path, shell)
-    for verb, args in re.findall(r"(?:^|[;&|\n(]|\bthen|\bdo)\s*(rm|mv|cp|rsync)\s+([^\n;&|<>()]+)", shell):
-        paths = [arg for arg in re.findall(path, args) if not arg.startswith("-")]
-        targets += paths if verb in ("rm", "mv") else paths[-1:]
+    targets += file_targets(shell)
     if any(not is_free(target, cwd, folders) for target in targets):
         return True
     for folder, rest in re.findall(r"\bgit\s+-C\s+" + path + r"\s+([^\n;&|]+)", shell):
-        if not is_free(folder, cwd, folders) and GIT_WRITE.search("git " + rest):
+        if not is_free(folder, cwd, folders) and (GIT_WRITE.search("git " + rest) or RISKY.search("git " + rest)):
             return True
     return not is_free(".", cwd, folders) and bool(
-        REMOTE.search(shell) or GIT_WRITE.search(shell) or re.search(r"\b(sed|perl)\s+(-\S+\s+)*-\w*i", shell))
+        REMOTE.search(shell) or GIT_WRITE.search(shell) or RISKY.search(shell)
+        or re.search(r"\b(sed|perl)\s+(-\S+\s+)*-\w*i", shell))
 
 
 def gated(data):

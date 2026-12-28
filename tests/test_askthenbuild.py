@@ -78,7 +78,9 @@ class AskThenBuildTest(unittest.TestCase):
 
     def test_reminder_asks_about_unapproved_changes_and_later_choices(self):
         context = self.submit()["additionalContext"]
-        for part in ("not enough for new behavior", "ask with the question card", "ask before you apply it"):
+        for part in ("not enough for new behavior", "ask with the question card", "ask before you apply it",
+                     "only when you are about to change, delete or publish something",
+                     "never for reading, research or answers", "only once per request unless a change is refused"):
             self.assertIn(part, context)
 
     def test_answer_or_plan_opens_gate_until_next_request(self):
@@ -301,6 +303,54 @@ class AskThenBuildTest(unittest.TestCase):
             ("gh pr view 3", False), ("gh pr merge 3", True), ("vercel env ls", False),
             ("vercel --prod", True), ("supabase db push", True), ("supabase functions deploy foo", True),
             ('grep -rn "rm -rf" .', False),
+            ("sudo rm -rf src", True), ("sudo -n rm -rf src", True),
+            ("command rm a.txt", True), ("env A=1 rm a.txt", True),
+            ("rmdir src", True), ("unlink a.txt", True), ("truncate -s 0 a.txt", True),
+            ("shred -u a.txt", True), ('find . -name "*.js" -delete', True),
+            (r"find src -type f -exec rm {} \;", True),
+            ("find src -name x | xargs rm -f", True), ("git ls-files | xargs rm", True),
+            ("git checkout -- .", True), ("git checkout -- src/a.ts", True),
+            ("git checkout .", True), ("git checkout HEAD -- a", True),
+            ("git checkout -f main", True), ("git switch --discard-changes main", True),
+            ("git stash", True), ("git stash push -m x", True), ("git stash drop", True),
+            ("git stash clear", True), ("git stash pop", True),
+            ("git branch -D old", True), ("git branch -d old", True),
+            ("git tag -d v1", True), ("git worktree remove x", True),
+            (f"git -C {PROJECT} checkout -- .", True), (f"git -C {PROJECT} stash", True),
+            ("npm publish", True), ("pnpm publish", True), ("yarn publish", True),
+            ("yarn npm publish", True), ("bun publish", True), ("npm unpublish x", True),
+            ("cargo publish", True), ("twine upload dist/*", True),
+            ("python3 -m twine upload dist/*", True), ("gem push a.gem", True),
+            ("docker push x/y", True), ("netlify deploy --prod", True),
+            ("wrangler deploy", True), ("npx wrangler deploy", True), ("firebase deploy", True),
+            ("fly deploy", True), ("gh release upload v1 a.zip", True), ("vercel rm x", True),
+            ("supabase db reset", True), ("supabase functions delete foo", True),
+            ("sudo rm -rf /tmp/x", False), ("find /tmp/x -delete", False),
+            ("find /tmp/x -type f | xargs rm", False), ("truncate -s 0 /tmp/a", False),
+            ("rmdir /tmp/x", False), ('find . -name "*.js"', False),
+            (r"find . -name x -exec grep -n a {} \;", False),
+            ('find . -type f | xargs grep -n "rm"', False),
+            ("git checkout main", False), ("git checkout -b new", False),
+            ("git switch main", False), ("git switch -c new", False),
+            ("git stash list", False), ("git stash show -p", False),
+            ("git branch", False), ("git branch -a", False), ("git branch new", False),
+            ("git tag", False), ("git worktree list", False),
+            ("cd /tmp/x && git checkout -- .", False), ("git -C /tmp/x stash", False),
+            ("npm publish --dry-run", False), ("cargo publish --dry-run", False),
+            ("npm test", False), ("npm run build", False), ("docker ps", False),
+            ("gh release view v1", False), ("netlify status", False),
+            ('grep -rn "npm publish" .', False), ('grep -rn "git stash" docs', False),
+            ('echo "find . -delete"', False), ("man truncate", False),
+            ('git log --grep="docker push"', False),
+            ("true; nohup env A=1 time bunx wrangler deploy", True),
+            ("if true; then pnpm dlx wrangler deploy; fi", True),
+            ("while true; do command cp a b; done", True),
+            ("true & (unlink a.txt)", True), ("true\nshred a.txt", True),
+            ("sudo -u root time truncate --size 0 /tmp/a", False),
+            (r"find /tmp/x -exec sudo rm {} \;", False),
+            ("find . -print0 | xargs -0 -I {} rm {}", True), ("sudo -u bob rm -rf src", True),
+            ("cd /tmp/x && bun publish", False),
+            ("a " * 10000, False), ("sudo " * 4000, False),
         ]
         self.assert_gated_cases(("Bash", {"command": command}, blocked) for command, blocked in cases)
 

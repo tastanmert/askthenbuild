@@ -6,7 +6,7 @@ When you send a new request, a gate closes. It opens when one of these happens:
 
 - Claude asks you a question and you answer it. A question you skip or close, or one that times out, does not count.
 - You approve a plan in plan mode.
-- Claude writes one short line that says what it understood and why it has no question. It is told not to use this line for new behavior, a design direction, a deletion or a release you have not approved, and to ask instead.
+- Claude writes one short line that says what it understood and why it has no question. It is told to write it once, only before a change, and not to use it for new behavior, a design direction, a deletion or a release you have not approved, and to ask instead.
 
 Until then, edits are refused. Reading, searching and running tests always work, so Claude can look at your code before it asks.
 
@@ -60,7 +60,7 @@ You need `python3` 3.9 or later on your `PATH`. The plugin uses only the standar
 ## What it holds back
 
 - `Edit`, `Write`, `MultiEdit` and `NotebookEdit`
-- Bash commands that write: redirects, `tee`, `sed -i`, `rm`, `mv`, `cp`, `rsync`, `git commit`, `git push`, `gh pr merge`, `vercel --prod`, `supabase db push` and similar
+- Bash commands that write: redirects, `tee`, `sed -i`, `rm`, `mv`, `cp`, `rsync`, `find -delete`, `git commit`, `git push`, `git checkout -- .`, `git stash`, `gh pr merge`, `npm publish`, `vercel --prod`, `supabase db push` and similar
 - claude.ai connector tools that create, change or delete something, and SQL that writes
 
 ## Settings
@@ -83,7 +83,7 @@ The skip phrase counts only at the end of a sentence or before a comma, so "don'
 - It checks once per request. Claude is told to stop and ask when a choice comes up later in the work, but the gate is already open by then and does not enforce it.
 - If you leave a session running and walk away, it may be waiting for your answer when you return. Use the skip phrase for those requests.
 - The hook reads the session transcript to find the line. If Claude Code changes that format, Claude may have to repeat the line or the gate may stop working.
-- Each new request adds about 1,200 characters of instructions to the context.
+- Each new request adds about 1,400 characters of instructions to the context.
 
 Tested on macOS. The unit tests also run on Linux. Windows is untested.
 
