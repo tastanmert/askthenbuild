@@ -1,6 +1,6 @@
 {
   "name": "askthenbuild",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Claude Code asks you about an unclear request, or tells you in one line why it is clear, before it changes a file.",
   "author": {
     "name": "tastanmert",
