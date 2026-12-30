@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Hold changes until the current request has a clear direction."""
+import ast
 import json
 import os
 import re
@@ -39,9 +40,10 @@ FILE_VERB = re.compile(START + r"(rm|mv|cp|rsync|rmdir|unlink|truncate|shred)\s+
 FIND = re.compile(START + r"find\s+([^\n;&|]*)")
 FIND_DELETES = re.compile(r"\s-delete\b|\s-exec(?:dir)?\s+(?:sudo\s+)?rm\b")
 XARGS_RM = re.compile(r"\|\s*xargs\s+(?:-\S+\s+(?:(?:\d+|\{\})\s+)?)*(?:sudo\s+)?rm\b")
+HEREDOC = re.compile(r"""<<-?\s*["']?(\w+)["']?[^\n]*\n(.*?)^\s*\1\s*$""", re.S | re.M)
 NOTE_WAIT = 2.0
 CALL_WAIT = 20.0
-AGENT_REPORT = re.compile(r"Another Claude session sent a message:\s+<agent-message\b", re.I)
+AGENT_REPORT = re.compile(r"(?:Another Claude session sent a message:\s+)?<agent-message\b", re.I)
 DECISIONS = re.compile(r"^[ \t#*_>\-]*My decisions[*_]*[ \t]*(?::|$)", re.I | re.M)
 UNSURE = ("Not sure, show me an example", "Emin değilim, örnek göster")
 NO_ANSWER = re.compile(r"\[(?:No preference\]|User dismissed|User did not answer)")
@@ -216,13 +218,60 @@ def bash_writes(command, cwd, folders):
     return False
 
 
+def script_constants(body):
+    """Names a script sets exactly once, to plain text. Anything less certain stays unknown."""
+    try:
+        nodes = list(ast.walk(ast.parse(body)))
+    except Exception:
+        return {}
+    if any(isinstance(node, ast.alias) and node.name == "*" for node in nodes):
+        return {}
+    bound = [node.id for node in nodes if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load)]
+    bound += [node.arg for node in nodes if isinstance(node, ast.arg)]
+    bound += [(node.asname or node.name).split(".")[0] for node in nodes if isinstance(node, ast.alias)]
+    bound += [node.name for node in nodes
+              if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler))]
+    return {node.targets[0].id: node.value.value for node in nodes
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+            and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
+            and bound.count(node.targets[0].id) == 1}
+
+
+def constant_path(expression, names):
+    """The path an expression spells out, or None when part of it is unknown."""
+    def value(node):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        if isinstance(node, ast.Name):
+            return names[node.id]
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return value(node.left) + value(node.right)
+        if isinstance(node, ast.JoinedStr):
+            return "".join(map(value, node.values))
+        if isinstance(node, ast.FormattedValue) and node.conversion == -1 and node.format_spec is None:
+            return value(node.value)
+        raise ValueError
+    try:
+        return value(ast.parse(expression.strip(), mode="eval").body)
+    except Exception:
+        return None
+
+
 def script_writes(text, cwd, folders):
     patterns = (
         r"""(?:Path\(["']([^"'\n]+)["']\))?\.write_(?:text|bytes)\(""",
-        r"""\bopen\((?:["']([^"'\n]+)["']|[^,\n]+),\s*(?:mode\s*=\s*)?["'][wax]""",
+        r"""\bopen\((?:["']([^"'\n]+)["']|([^,\n]+)),\s*(?:mode\s*=\s*)?["'][wax]""",
     )
-    return any(not is_free(match[1] or ".", cwd, folders)
-               for pattern in patterns for match in re.finditer(pattern, text))
+    bodies = [(match.start(2), match.end(2), script_constants(match[2])) for match in HEREDOC.finditer(text)]
+    for pattern in patterns:
+        for match in re.finditer(pattern, text):
+            target = match[1]
+            if target is None and match.lastindex == 2:
+                names = next((names for start, end, names in bodies if start <= match.start() < end), {})
+                target = constant_path(match[2], names)
+            if not is_free(target or ".", cwd, folders):
+                return True
+    return False
 
 
 def file_targets(shell):
@@ -413,7 +462,8 @@ def main():
             if not state.get("changed"):
                 save(path, {**state, "changed": True})
             return
-        note = re.compile(rf"^[ \t*_>`\-]*{re.escape(label)}[*_`]*:[*_`]*[ \t]*\S.{{14,}}", re.M)
+        # The note may also follow a finished sentence on the same line.
+        note = re.compile(rf"(?:^[ \t*_>`\-]*|(?<=[.!?…][ \t])[*_]*){re.escape(label)}[*_`]*:[*_`]*[ \t]*\S.{{14,}}", re.M)
         try:
             found, waited = wait_for_note(transcript, state.get("offset", 0), note, data.get("tool_use_id"))
         except (OSError, TypeError):

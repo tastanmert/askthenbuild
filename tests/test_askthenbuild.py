@@ -135,6 +135,18 @@ class AskThenBuildTest(unittest.TestCase):
         self.note("Checking the code.\n\n**Clear:** The button and its blue color are specified.")
         self.assertFalse(self.denied())
 
+    def test_note_counts_after_a_finished_sentence(self):
+        for text, blocked in (
+                ("All three look good. Clear: rename one function and its callers.", False),
+                ("Done! **Clear:** rename one function and its callers.", False),
+                ("I will write Clear: rename one function and its callers.", True),
+                ("The gate wants a line. `Clear: rename one function and its callers.`", True),
+                ("All good. Unclear: which function should be renamed here?", True)):
+            with self.subTest(text=text):
+                self.submit()
+                self.note(text)
+                self.assertEqual(self.denied(), blocked)
+
     def test_plan_intro(self):
         def plan(intro, name="mcp__example__update_plan"):
             self.record({"type": "tool_use", "name": name, "input": {"intro": intro}})
@@ -203,6 +215,9 @@ class AskThenBuildTest(unittest.TestCase):
         intro = "Another Claude session sent a message:\n  "
         self.submit("Yes")
         self.assertEqual(self.submit("<system-reminder>hidden</system-reminder>" + intro + "<agent-message>done"), {})
+        self.assertFalse(self.denied())
+        self.submit("Yes")
+        self.assertEqual(self.submit('<agent-message from="a1">\n[Subagent hand-back] done'), {})
         self.assertFalse(self.denied())
         for prompt in (intro + "<cross-session-message>change this", "Explain <agent-message> here"):
             self.submit("Yes")
@@ -452,6 +467,19 @@ class AskThenBuildTest(unittest.TestCase):
             ("python3 - <<'E'\nopen('a.ts','w').write(s)\nE\ncd /tmp/a; ls", True),
             ("cd /tmp/a; python3 - <<'E'\nopen('a.ts','w').write(s)\nE", False),
             ("python3 -c \"open('/tmp/a.ts','w').write(s)\"", False),
+            ("python3 - <<'E'\nS='/tmp/x'\nopen(S+'/a','w').write(s)\nE", False),
+            ("python3 - <<'E'\nS='/tmp/x'\nopen(f'{S}/a','w').write(s)\nE", False),
+            ("cat > /tmp/y.py <<'E'\nS='/tmp/x'\nopen(S+'/a.sql','w').write(s)\nE", False),
+            ("python3 - <<'E'\nS='src'\nopen(S+'/a','w').write(s)\nE", True),
+            ("python3 - <<'E'\nS='/tmp/x'\nopen(S+'/../../home/a','w').write(s)\nE", True),
+            ("python3 - <<'E'\nS='/tmp/x'\nS='src'\nopen(S+'/a','w').write(s)\nE", True),
+            ("python3 - <<'E'\nS='/tmp/x'\nfor S in names:\n    open(S,'w').write(s)\nE", True),
+            ("python3 - <<'E'\np='/tmp/x'\ndef f(p):\n    open(p,'w').write(s)\nE", True),
+            ("python3 - <<'E'\nS='/tmp/x'\nfrom paths import *\nopen(S+'/a','w').write(s)\nE", True),
+            ("python3 - <<'E'\nS='/tmp/x/'\nopen(S+name,'w').write(s)\nE", True),
+            ("S=/tmp/x; python3 - <<'E'\nopen(S+'/a','w').write(s)\nE", True),
+            ("python3 - <<'E'\nS='/tmp/x'\nE\npython3 - <<'E'\nopen(S+'/a','w').write(s)\nE", True),
+            ("python3 - <<'E'\nS='/tmp/x'\nopen(S+'/a','w').write(s)\nopen('src/a','w').write(s)\nE", True),
             (f"cd /tmp; python3 -c \"Path('{PROJECT}/a').write_text('x')\"", True),
             (f"S=/tmp/x; R={PROJECT}; K=$R/docs; cd $S; cp a.py $K/a.py", True),
             ("rm -rf build", True), ("rm -rf /tmp/x", False), ("cp a.png /tmp/b.png", False),
