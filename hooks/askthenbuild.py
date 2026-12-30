@@ -17,29 +17,42 @@ OPEN_TOOLS = {"AskUserQuestion", "ExitPlanMode"}
 CONNECTOR = re.compile(r"mcp__(?:[0-9a-f]{8}-[0-9a-f-]{27}|claude_ai_.+|claude-artifacts)")
 CONNECTOR_WRITE = re.compile(r"(?:batch_)?(?:create|update|append|insert|delete|clear|write|edit|"
                              r"publish|apply|deploy|merge|copy|trash|share|use_figma)")
+ANY_MCP_WRITE = {"apply_migration", "deploy_edge_function", "merge_branch", "reset_branch", "delete_branch"}
 SQL_WRITE = re.compile(r"\b(insert\s+into|update\s+\S+\s+set|delete\s+from|alter|create|drop|"
                        r"truncate|grant|revoke)\b", re.I)
-GIT_WRITE = re.compile(r"\bgit\s+(apply|commit|push|mv|rm|merge|rebase|reset|restore|clean|cherry-pick|revert)\b")
-REMOTE = re.compile(r"\bgh\s+(pr|release|repo|issue)\s+(create|merge|close|edit|comment|delete)\b"
-                    r"|\bvercel\s+(deploy|--prod|env\s+(add|rm)|remove|promote|rollback)\b"
-                    r"|\bsupabase\s+(db\s+push|functions\s+deploy)\b")
+GIT_WRITE_CMDS = {"apply", "commit", "push", "mv", "rm", "merge", "rebase", "reset", "restore", "clean",
+                  "cherry-pick", "revert"}
 CD = re.compile(r"""(?:^|(?<=[;&|\n(]))\s*cd\s+("[^"]+"|'[^']+'|[^\s;&|)]+)""")
 # Commands count only where a command can start, so searching for "npm publish" stays free.
-START = (r"(?:^|[;&|\n(]|\b(?:then|do))[ \t]*(?:(?:sudo(?:[ \t]+-u[ \t]+\S+|[ \t]+-(?!u[ \t])\S+)*"
-         r"|env|command|nohup|time|npx|bunx|pnpm[ \t]+dlx|\w+=\S*)[ \t]+)*")
+START_PREFIX = (r"(?:^|[;&|\n(]|\b(?:then|do|else|if|elif|while|until)\b|(?<!\S)[{!])[ \t]*(?:(?:sudo(?:[ \t]+-u[ \t]+\S+|[ \t]+-(?!u[ \t])\S+)*"
+                r"|env|command|nohup|time|timeout(?:[ \t]+-\S+)*[ \t]+[\d.]+[smhd]?|npx|bunx|pnpm[ \t]+dlx|\w+=\S*)[ \t]+)*")
+BIN = r"(?:(?:/[\w.+@-]+)+/)?"
+START = START_PREFIX + BIN
+GIT_CMD = re.compile(START + r"git\b(.*)")
+REMOTE = re.compile(START + r"""(?:
+    gh\s+(?:(?:pr|release|repo|issue)\s+(?:create|merge|close|edit|comment|delete)|workflow\s+run)\b
+    | vercel\s+(?:deploy|--prod|env\s+(?:add|rm)|remove|promote|rollback)\b
+    | supabase\s+(?:db\s+push|functions\s+deploy)\b)""", re.X)
 RISKY = re.compile(START + r"""(?:
-    git\s+(?:checkout\s(?:[^\n;&|]*\s)?(?:-f|--force|--|\.)(?!\S) | stash\b(?!\s+(?:list|show)\b)
-            | switch\s(?:[^\n;&|]*\s)?(?:-f|--force|--discard-changes)(?!\S)
-            | (?:branch|tag)\s(?:[^\n;&|]*\s)?(?:-[dD]|--delete)(?!\S) | worktree\s+remove\b)
-    | (?:npm|pnpm|yarn(?:\s+npm)?|bun|cargo)\s+publish\b(?![^\n;&|]*--dry-run)
+    (?:npm|pnpm|yarn(?:\s+npm)?|bun|cargo)\s+publish\b
+    | (?:npm|pnpm|yarn|bun)\s+run\s+(?:deploy|release|publish)(?:[:\-_]\S*)?(?=\s|$)
     | npm\s+unpublish\b | (?:python3?\s+-m\s+)?twine\s+upload\b | (?:gem|docker)\s+push\b
     | (?:netlify|wrangler|firebase|fly)\s+deploy\b | gh\s+release\s+upload\b | vercel\s+rm\b
-    | supabase\s+(?:db\s+reset|functions\s+delete)\b)""", re.X)
+    | supabase\s+(?:db\s+reset|functions\s+delete)\b
+    | (?:bash|sh|zsh)\s+(?:-\S+\s+)*(?:\S*/)?(?:deploy|release|publish)[\w.-]*\.sh\b)""", re.X)
+DEPLOY_SCRIPT = re.compile(START_PREFIX + r"(?:\.\.?/|/|[\w.-]+/)(?:deploy|release|publish)[\w.-]*\.sh\b")
+SHELL_C = re.compile(START + r"""(?:bash|sh|zsh)\s+(?:-\S+\s+)*-\w*c\s+("(?:\\.|[^"\\])*"|'[^']*')""")
+INPLACE = re.compile(START + r"(sed|perl)\b(.*)")
 # These name their targets, so temporary folders stay free.
 FILE_VERB = re.compile(START + r"(rm|mv|cp|rsync|rmdir|unlink|truncate|shred)\s+([^\n;&|<>()]+)")
 FIND = re.compile(START + r"find\s+([^\n;&|]*)")
-FIND_DELETES = re.compile(r"\s-delete\b|\s-exec(?:dir)?\s+(?:sudo\s+)?rm\b")
-XARGS_RM = re.compile(r"\|\s*xargs\s+(?:-\S+\s+(?:(?:\d+|\{\})\s+)?)*(?:sudo\s+)?rm\b")
+FIND_DELETES = re.compile(r"\s-delete\b|\s-exec(?:dir)?\s+(?:sudo\s+)?" + BIN + r"rm\b")
+XARGS_RM = re.compile(r"\|\s*xargs\s+(?:-\S+\s+(?:(?:\d+|\{\})\s+)?)*(?:sudo\s+)?" + BIN + r"rm\b")
+# Writing a script file counts too, since a later step runs it.
+SCRIPT_FILE = re.compile(r">\s*[\"']?[^\s;&|]*\.(?:py|[cm]?js|ts|rb|pl|sh|zsh)\b")
+INTERPRETER = re.compile(r"\b(?:python(?:\d+(?:\.\d+)*)?|node|ruby|perl|deno|bun|uv|osascript|sh|bash|zsh)\b")
+QUOTE_RE = re.compile(r'"(?:\\.|[^"\\])*"|\'[^\']*\'')
+SEP_IN_QUOTE = re.compile(r"[;&|()<>\n]")
 HEREDOC = re.compile(r"""<<-?\s*["']?(\w+)["']?[^\n]*\n(.*?)^\s*\1\s*$""", re.S | re.M)
 NOTE_WAIT = 2.0
 CALL_WAIT = 20.0
@@ -49,7 +62,7 @@ UNSURE = ("Not sure, show me an example", "Emin değilim, örnek göster")
 NO_ANSWER = re.compile(r"\[(?:No preference\]|User dismissed|User did not answer)")
 AUTO = re.compile(r"<(task-notification|ci-monitor-event|side-sessions-event|relay|wake|project|"
                   r"local-command|command-|bash-)", re.I)
-APPROVALS = (r"(?:yes|yep|yeah|ok|okay|sure|go|go ahead|do it|continue|proceed|approved|sounds good|looks good|"
+APPROVALS = (r"(?:yes|yep|yeah|ok|okay|sure|go|go ahead|do it|do that|please do|continue|proceed|approved|sounds good|looks good|"
              r"lgtm|please|thanks|thank you|all of them|both|"
              r"evet|tamam|tamamdır|olur|okey|onay|onaylıyorum|onayladım|aynen|devam|devam et|başla|başlayalım|uygula|"
              r"yap|hadi|kabul|lütfen|teşekkürler|et|hepsini|ikisini de)")
@@ -58,27 +71,21 @@ APOSTROPHES = str.maketrans("\u2018\u2019", "''")
 QUOTED = re.compile(r""" "[^"\n]*" | `[^`\n]*` | \u201c[^\u201d]*\u201d | \xab[^\xbb]*\xbb
                         | (?<!\w)'(?:[^'\n]|(?<=\w)'(?=\w))*' """, re.X)
 CONTEXT = (
-    "askthenbuild: the gate is closed for this request. Before the first file change, settle the direction with the "
-    "user. If the goal, what must stay as it is, what done looks like, or a matter of taste is unclear and would "
-    "change the result, look at the code first, then ask. Look up what the code, docs or history can tell you; ask "
-    "only for preferences and for what only the user knows. If every likely answer leads to the same result, do not "
-    "ask. If you do not know what the change is for, ask that first, as one open question in plain text with no "
-    "suggested answers. Otherwise use AskUserQuestion: short questions with concrete options, the one that matters "
-    "most first, as many rounds as you need. Leave a question that depends on another open answer for the next round. "
-    "Write for someone who has not seen your work: what you are doing, what is undecided, what the answer changes, "
-    "and what you would do yourself, so the user can accept it as a whole. For a matter of taste or looks, make the "
-    "last option `Not sure, show me an example`; if it is chosen, show a concrete example and ask again. Point out "
-    "what the user has not thought of and offer a better idea if you have one. If the request conflicts with an "
-    "earlier decision or works against its own goal, stop, say why and ask. If the request is really clear, do not "
-    "ask; write one visible line on its own, at most 150 characters, in the user's language but with this exact "
-    "label: `{label}: <what you understood and why no question is needed>`. Longer text may not reach the gate. Write "
-    "it only when you are about to change, delete or publish something, never for reading, research or answers, and "
-    "only once per request unless a change is refused. That line is not enough for new behavior, a design direction, "
-    "a deletion or a release that the user has not approved: ask with the question card. If a choice that changes "
-    "what the user will see comes up later, while you work, stop and ask before you apply it; do not report it "
-    "afterwards. When files changed, end your last message with `My decisions:` and one line for each smaller choice "
-    "the request did not state and you made yourself, with the other way; write `My decisions: none.` if there was "
-    "none. Reading, searching and running tests are always allowed."
+    "askthenbuild: the gate is closed for this request; the first change is refused until the direction is "
+    "settled. Read the code first. Ask only what the code, docs or history cannot tell you and whose answer "
+    "changes the result: the purpose, a preference, what must stay as it is, what done looks like. If you do not "
+    "know what the change is for, ask only that first, as one open question in plain text. Otherwise use "
+    "AskUserQuestion with concrete options, the one that matters most first, as many rounds as you need; leave a "
+    "question that depends on another answer for the next round. Write for someone who has not seen your work: "
+    "what you are doing, what is undecided, what the answer changes and what you would do. For taste or looks, "
+    "make the last option `Not sure, show me an example`; if it is chosen, show one and ask again. Point out what"
+    " the user has not thought of. If the request conflicts with an earlier decision or its own goal, stop, say "
+    "why and ask. New behavior, a design direction, a deletion or a release the user has not approved always needs the question card. Otherwise, right before the first change, write one visible line on its own, at most 150 "
+    "characters, in the user's language but with this exact label: `{label}: <what you will change>; <what you "
+    "leave alone or assume>`. Write it once per request, never for reading, research or answers. If a choice the "
+    "user will see comes up later, stop and ask before you apply it. When files changed, end your last message "
+    "with `My decisions:` and one line for each choice the request did not state, with the other way, or `My "
+    "decisions: none.`"
 )
 STOP_CONTEXT = (
     "askthenbuild: files changed for this request and the last message has no `My decisions:` section. Add it now in "
@@ -89,11 +96,10 @@ STOP_CONTEXT = (
 SKIP_CONTEXT = ("askthenbuild: the user asked you to start without questions. List your assumptions at the end "
                 "under `My decisions:`, and still ask before anything that cannot be undone.")
 DENY = (
-    "askthenbuild: for this request no question has been answered and no `{label}:` line has been written yet. "
-    "If something that changes the result is unclear, ask with AskUserQuestion. If the request is clear, write "
-    "`{label}: <what you understood and why no question is needed>` as a line of its own, at most 150 characters, "
-    "then repeat this step. If you already wrote it, it was too long to be recorded; write it again, shorter. "
-    "Do not make this change with another tool."
+    "askthenbuild: no answered question and no `{label}:` line was found for this request. If the purpose, a "
+    "preference or the scope is open, ask with AskUserQuestion. If not, write `{label}: <what you will change>; "
+    "<what you leave alone or assume>` as a line of its own, at most 150 characters, and repeat this step. If you"
+    " already wrote it, write it again, shorter. Do not make this change with another tool."
 )
 
 
@@ -199,23 +205,51 @@ def is_free(target, cwd, folders):
     return any(folder == full or folder in full.parents for folder in folders)
 
 
-def bash_writes(command, cwd, folders):
-    names = dict(re.findall(r"""(?:^|[\s;&])(\w+)=("[^"]*"|'[^']*'|[^\s;&|]+)""", command))
+def merge_kind(first, second):
+    return "file" if "file" in (first, second) else (first or second)
+
+
+def mask_quotes(text):
+    return QUOTE_RE.sub(lambda m: SEP_IN_QUOTE.sub("_", m[0]), text)
+
+
+def split_cd(masked, raw, cwd):
+    folder = cwd
+    pos = 0
+    for match in CD.finditer(masked):
+        yield masked[pos:match.start()], raw[pos:match.start()], folder
+        dest = raw[match.start(1):match.end(1)].strip("\"'")
+        folder = os.path.join(folder or os.path.abspath(os.sep), os.path.expanduser(dest))
+        pos = match.end()
+    yield masked[pos:], raw[pos:], folder
+
+
+def bash_writes(command, cwd, folders, depth=0):
+    names = {"HOME": str(Path.home()), "PWD": cwd or os.path.abspath(os.sep)}
+    names.update(re.findall(r"""(?:^|[\s;&])(\w+)=("[^"]*"|'[^']*'|[^\s;&|]+)""", command))
     for _ in range(3):  # A variable can refer to another variable.
         command = re.sub(r"\$\{?(\w+)\}?", lambda m: names.get(m[1], m[0]).strip("\"'"), command)
     # A heredoc body and a quoted comparison are not shell redirections.
-    shell = re.sub(r"""(<<-?\s*["']?(\w+)["']?[^\n]*\n).*?^[ \t]*\2[ \t]*$""", r"\1", command, flags=re.S | re.M)
-    shell = re.sub(r"'[^']*'|\"[^\"]*\"", lambda m: "Q" if ">" in m[0] else m[0], shell)
-    for text, check in ((shell, part_writes), (command, script_writes)):
+    no_heredoc = re.sub(r"""(<<-?\s*["']?(\w+)["']?[^\n]*\n).*?^[ \t]*\2[ \t]*$""", r"\1", command, flags=re.S | re.M)
+    # An apostrophe in a comment does not open a quote.
+    no_heredoc = re.sub(r"^[ \t]*#[^\n]*", "", no_heredoc, flags=re.M)
+    masked = mask_quotes(no_heredoc)
+    masked = re.sub(r"\[\[[^\n]*?\]\]|\$?\(\([^\n]*?\)\)", lambda m: re.sub(r"[<>]", "_", m[0]), masked)
+    kind = None
+    for m_part, r_part, folder in split_cd(masked, no_heredoc, cwd):
+        kind = merge_kind(kind, part_writes(m_part, r_part, folder, folders, depth))
+        if kind == "file":
+            return "file"
+    if (INTERPRETER.search(no_heredoc) or SCRIPT_FILE.search(no_heredoc)):
         folder = cwd
-        parts = CD.split(text)
-        if check(parts[0], folder, folders):
-            return True
+        parts = CD.split(command)
+        if script_writes(parts[0], folder, folders):
+            return "file"
         for destination, part in zip(parts[1::2], parts[2::2]):
             folder = os.path.join(folder or os.path.abspath(os.sep), os.path.expanduser(destination.strip("\"'")))
-            if check(part, folder, folders):
-                return True
-    return False
+            if script_writes(part, folder, folders):
+                return "file"
+    return kind
 
 
 def script_constants(body):
@@ -271,6 +305,19 @@ def script_writes(text, cwd, folders):
                 target = constant_path(match[2], names)
             if not is_free(target or ".", cwd, folders):
                 return True
+    known_only = (
+        r"""Path\(([^)\n]+)\)\.(?:unlink|rmdir)\(""",
+        r"""\bos\.(?:remove|unlink)\(([^,\n)]+)""",
+        r"""\bshutil\.rmtree\(([^,\n)]+)""",
+        r"""\b(?:os\.(?:rename|replace)|shutil\.move)\(([^,\n)]+),\s*([^,\n)]+)""",
+    )
+    for pattern in known_only:
+        for match in re.finditer(pattern, text):
+            names = next((names for start, end, names in bodies if start <= match.start() < end), {})
+            for expr in match.groups():
+                target = constant_path(expr, names)
+                if target is not None and not is_free(target, cwd, folders):
+                    return True
     return False
 
 
@@ -280,46 +327,180 @@ def file_targets(shell):
     for verb, args in FILE_VERB.findall(shell):
         if verb in ("truncate", "shred"):
             args = re.sub(r"(?<!\S)(?:-[sn]|--size|--iterations)\s+\S+", "", args)
-        paths = [arg for arg in re.findall(r"\"[^\"]+\"|'[^']+'|\S+", args) if not arg.startswith("-")]
+        paths = [arg for arg in re.findall(r'"(?:\\.|[^"\\])*"|\'[^\']*\'|\S+', args) if not arg.startswith("-")]
         targets += paths[-1:] if verb in ("cp", "rsync") else paths
     searches = [args for args in FIND.findall(shell) if FIND_DELETES.search(args)]
-    for match in XARGS_RM.finditer(shell):
-        source = FIND.match(re.split(r"[\n;&]", shell[:match.start()])[-1].strip())
-        searches.append(source[1] if source else "")
     for args in searches:
         targets += re.split(r"(?:^|\s)(?:-|!|\\?\()", args)[0].split() or ["."]
     return targets
 
 
-def part_writes(shell, cwd, folders):
+def inplace_writes(seg, cwd, folders):
+    match = INPLACE.search(seg)
+    if not match:
+        return False
+    tool, rest = match[1], match[2]
+    tokens = re.findall(r'"(?:\\.|[^"\\])*"|\'[^\']*\'|\S+', rest)
+    in_place, has_script, files, i = False, False, [], 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok == "--":
+            files.extend(tokens[i + 1:])
+            break
+        if tok.startswith("-") and tok != "-":
+            if tool == "sed":
+                if tok == "--in-place" or tok.startswith("--in-place="):
+                    in_place = True
+                elif tok in ("--expression", "--file"):
+                    has_script = True
+                    i += 1
+                elif tok.startswith(("--expression=", "--file=")):
+                    has_script = True
+                elif not tok.startswith("--"):
+                    if "i" in tok[1:]:
+                        in_place = True
+                        if tok.endswith("i") and i + 1 < len(tokens) and tokens[i + 1] in ("''", '""'):
+                            i += 1
+                    if "e" in tok[1:] or "f" in tok[1:]:
+                        has_script = True
+                        if tok.endswith(("e", "f")):
+                            i += 1
+            else:
+                if not tok.startswith(("--", "-M", "-m", "-I")):
+                    if "i" in tok[1:]:
+                        in_place = True
+                        if tok.endswith("i") and i + 1 < len(tokens) and tokens[i + 1] in ("''", '""'):
+                            i += 1
+                    elif tok.endswith(("e", "E")):
+                        has_script = True
+                        i += 1
+                    elif tok in ("-I", "-M"):
+                        i += 1
+        elif not has_script:
+            has_script = True
+        else:
+            files.append(tok)
+        i += 1
+    if not in_place:
+        return False
+    return any(not is_free(target, cwd, folders) for target in (files or ["."]))
+
+
+def git_writes(seg, cwd, folders):
+    match = GIT_CMD.search(seg)
+    if not match:
+        return False
+    tokens = re.findall(r'"(?:\\.|[^"\\])*"|\'[^\']*\'|\S+', match[1])
+    git_cwd, i = cwd, 0
+    while i < len(tokens) and tokens[i].startswith("-"):
+        tok = tokens[i]
+        if tok == "-C" and i + 1 < len(tokens):
+            git_cwd = os.path.join(git_cwd or os.path.abspath(os.sep), os.path.expanduser(tokens[i + 1].strip("\"'")))
+            i += 2
+        elif tok.startswith("-C") and len(tok) > 2:
+            git_cwd = os.path.join(git_cwd or os.path.abspath(os.sep), os.path.expanduser(tok[2:].strip("\"'")))
+            i += 1
+        elif tok in ("-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env") and i + 1 < len(tokens):
+            i += 2
+        else:
+            i += 1
+    if i >= len(tokens) or is_free(".", git_cwd, folders):
+        return False
+    subcmd, args = tokens[i], tokens[i + 1:]
+    if subcmd in GIT_WRITE_CMDS:
+        return True
+    if subcmd == "stash":
+        return not (args and args[0] in ("list", "show"))
+    if subcmd == "switch":
+        return any(arg in ("-f", "--force", "--discard-changes") for arg in args)
+    if subcmd in ("branch", "tag"):
+        return any(arg in ("-d", "-D", "--delete") for arg in args)
+    if subcmd == "worktree":
+        return bool(args and args[0] == "remove")
+    if subcmd == "checkout":
+        if any(arg in ("-f", "--force", "--", ".") for arg in args):
+            return True
+        skip_next = False
+        for arg in args:
+            if skip_next:
+                skip_next = False
+                continue
+            if arg in ("-b", "-B", "--orphan", "--conflict", "-U", "--unified"):
+                skip_next = True
+                continue
+            if arg.startswith("-"):
+                continue
+            name = os.path.expanduser(arg.strip("\"'"))
+            if name and os.path.exists(os.path.join(git_cwd or os.path.abspath(os.sep), name)):
+                return True
+    return False
+
+
+def part_writes(shell, raw, cwd, folders, depth=0):
     path = r"""("[^"]+"|'[^']+'|[^\s;&|<>()]+)"""
     targets = re.findall(r"(?<![<>=\-&\d])(?:&|1)?>{1,2}\|?\s*" + path, shell)
-    targets += re.findall(r"\btee\s+(?:-a\s+)?" + path, shell)
-    targets += file_targets(shell)
+    for match in XARGS_RM.finditer(shell):
+        source = FIND.match(re.split(r"[\n;&]", shell[:match.start()])[-1].strip())
+        args = source[1] if source else ""
+        targets += re.split(r"(?:^|\s)(?:-|!|\\?\()", args)[0].split() or ["."]
     if any(not is_free(target, cwd, folders) for target in targets):
-        return True
-    for folder, rest in re.findall(r"\bgit\s+-C\s+" + path + r"\s+([^\n;&|]+)", shell):
-        if not is_free(folder, cwd, folders) and (GIT_WRITE.search("git " + rest) or RISKY.search("git " + rest)):
-            return True
-    return not is_free(".", cwd, folders) and bool(
-        REMOTE.search(shell) or GIT_WRITE.search(shell) or RISKY.search(shell)
-        or re.search(r"\b(sed|perl)\s+(-\S+\s+)*-\w*i", shell))
+        return "file"
+    kind = None
+    if depth < 3:
+        for quoted in QUOTE_RE.findall(raw):
+            for inner in re.findall(r"\$\(([^()]+)\)", quoted) if quoted.startswith('"') else ():
+                kind = merge_kind(kind, bash_writes(inner, cwd, folders, depth + 1))
+        for match in SHELL_C.finditer(shell):
+            quoted = raw[match.start(1):match.end(1)]
+            inner = quoted[1:-1]
+            if quoted.startswith('"'):
+                inner = re.sub(r'\\(["\\$`])', r"\1", inner)
+            kind = merge_kind(kind, bash_writes(inner, cwd, folders, depth + 1))
+            if kind == "file":
+                return "file"
+    for seg in re.split(r"(?:(?<!\\)[;&|\n()])+", shell):
+        seg = seg.strip()
+        if not seg or re.search(r"(?<!\S)--help(?!\S)", QUOTE_RE.sub("Q", seg)):
+            continue
+        seg_targets = re.findall(START + r"tee\s+(?:-\S+\s+)*" + path, seg) + file_targets(seg)
+        if any(not is_free(target, cwd, folders) for target in seg_targets) or inplace_writes(seg, cwd, folders):
+            return "file"
+        if re.search(r"(?<!\S)--dry-run(?!\S)", QUOTE_RE.sub("Q", seg)):
+            continue
+        if git_writes(seg, cwd, folders):
+            kind = "publish"
+        elif not is_free(".", cwd, folders) and (REMOTE.search(seg) or RISKY.search(seg) or DEPLOY_SCRIPT.search(seg)):
+            kind = "publish"
+    return kind
+
+
+def sql_writes(query):
+    if not query:
+        return False
+    cleaned = re.sub(r"'(?:''|[^'])*'|--[^\n]*|/\*.*?\*/",
+                     lambda m: m[0] if m[0].startswith("'") else " ", query, flags=re.S)
+    if not re.search(r"\b(?:execute|do)\b", cleaned, re.I):
+        cleaned = re.sub(r"'(?:''|[^'])*'", "''", cleaned)
+    return bool(SQL_WRITE.search(cleaned))
 
 
 def gated(data):
     tool, inputs, cwd = data.get("tool_name") or "", data.get("tool_input") or {}, data.get("cwd")
     if tool in EDIT_TOOLS:
-        return not is_free(inputs.get("file_path") or inputs.get("notebook_path") or "", cwd, free_folders())
+        return "file" if not is_free(inputs.get("file_path") or inputs.get("notebook_path") or "", cwd, free_folders()) else None
     if tool == "Bash":
         return bash_writes(inputs.get("command") or "", cwd, free_folders())
     if os.environ.get(OPTIONS + "CONNECTORS", "true").strip().lower() in {"false", "0"}:
-        return False
-    server, _, operation = tool.rpartition("__")
-    if CONNECTOR.fullmatch(server):
+        return None
+    if tool.startswith("mcp__"):
+        server, _, operation = tool.rpartition("__")
         if operation == "execute_sql":
-            return bool(SQL_WRITE.search(inputs.get("query") or ""))
-        return bool(CONNECTOR_WRITE.match(operation))
-    return False
+            return "file" if sql_writes(inputs.get("query") or "") else None
+        if operation in ANY_MCP_WRITE:
+            return "file"
+        if CONNECTOR.fullmatch(server) and CONNECTOR_WRITE.match(operation):
+            return "file"
+    return None
 
 
 def answer_text(answer):
@@ -408,6 +589,70 @@ def log_questions(path, data):
         pass
 
 
+def row_text(row, user=False):
+    content = (row.get("message") or {}).get("content")
+    if isinstance(content, str):
+        text = content
+    elif isinstance(content, list):
+        parts = [block.get("text") for block in content
+                 if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str)
+                 and block.get("text").strip()]
+        if not parts:
+            return None
+        text = "\n".join(parts)
+    else:
+        return None
+    if user:
+        text = re.sub(r"<system-reminder>.*?</system-reminder>", "", text, flags=re.S)
+    return text.strip() or None
+
+
+def is_button_approval(raw_prompt, has_pasted, transcript):
+    if (raw_prompt == "Çalışma ağacındaki değişiklikleri anlamlı bir mesajla commit edin."
+            or raw_prompt.startswith("<create-pr-command>")):
+        return True
+    if has_pasted or len(raw_prompt) > 300:
+        return False
+    lines = raw_prompt.splitlines()
+    if (len(lines) != 2 or not lines[0].strip() or not lines[1].strip() or len(lines[0]) > 60
+            or lines[0].rstrip().endswith(("?", ":", ",")) or lines[1].rstrip().endswith("?")):
+        return False
+    if not transcript:
+        return False
+    try:
+        with open(transcript, "rb") as stream:
+            stream.seek(0, os.SEEK_END)
+            start = max(0, stream.tell() - 262144)
+            stream.seek(start)
+            chunk = stream.read()
+    except (OSError, TypeError):
+        return False
+    if start > 0:
+        chunk = chunk.split(b"\n", 1)[1] if b"\n" in chunk else b""
+    seen_self = False
+    for line in reversed(chunk.splitlines()):
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if row.get("isSidechain"):
+            continue
+        kind = row.get("type")
+        if kind == "user":
+            text = row_text(row, user=True)
+            if text is None:
+                continue
+            if not seen_self and text == raw_prompt:
+                seen_self = True
+                continue
+            return False
+        if kind == "assistant":
+            text = row_text(row)
+            if text is not None:
+                return text.rstrip(" \t\r\n*_`").endswith("?")
+    return False
+
+
 def emit(event, **fields):
     print(json.dumps({"hookSpecificOutput": {"hookEventName": event, **fields}}))
 
@@ -429,18 +674,23 @@ def main():
     label = os.environ.get(OPTIONS + "NOTE_LABEL", "").strip().rstrip(":").strip() or "Clear"
     transcript = data.get("transcript_path")
     if event == "UserPromptSubmit":
-        prompt = re.sub(r"<system-reminder>.*?</system-reminder>", "", data.get("prompt") or "", flags=re.S)
-        prompt = re.sub(r"<pasted_content\b[^>]*>.*?</pasted_content\b[^>]*>", "\x00", prompt, flags=re.S).strip()
+        raw = re.sub(r"<system-reminder>.*?</system-reminder>", "", data.get("prompt") or "", flags=re.S)
+        has_pasted = bool(re.search(r"<pasted_content\b[^>]*>.*?</pasted_content\b[^>]*>", raw, flags=re.S))
+        prompt = re.sub(r"<pasted_content\b[^>]*>.*?</pasted_content\b[^>]*>", "\x00", raw, flags=re.S).strip()
         if not prompt or AUTO.match(prompt) or AGENT_REPORT.match(prompt) or prompt.startswith("/"):
             return
         skip = skips_questions(prompt)
-        opened = skip or any(SHORT_OK.fullmatch(lower) for lower in (
+        approval = not skip and any(SHORT_OK.fullmatch(lower) for lower in (
             prompt.lower(), prompt.replace("\u0130", "i").replace("I", "\u0131").lower()))
+        button = not skip and not approval and is_button_approval(raw.strip(), has_pasted, transcript)
+        why = "skip" if skip else "approval" if approval else "button" if button else "request"
+        opened = why != "request"
         try:
             offset = os.path.getsize(transcript)
         except FileNotFoundError:
             offset = 0  # The first request can arrive before the transcript exists.
         save(path, {"open": opened, "changed": False, "offset": offset})
+        log_event(log_path, data, "gate", open=opened, why=why)
         cleanup(directory)
         if skip or not opened:
             emit(event, additionalContext=SKIP_CONTEXT if skip else CONTEXT.format(label=label))
@@ -457,9 +707,12 @@ def main():
     elif event == "PostToolUse" and tool in OPEN_TOOLS:
         if not state.get("open") and (tool != "AskUserQuestion" or answered(data.get("tool_response"))):
             save(path, {**state, "open": True})
-    elif event == "PreToolUse" and gated(data):
+    elif event == "PreToolUse":
+        kind = gated(data)
+        if not kind:
+            return
         if state.get("open"):
-            if not state.get("changed"):
+            if kind == "file" and not state.get("changed"):
                 save(path, {**state, "changed": True})
             return
         # The note may also follow a finished sentence on the same line.
@@ -467,15 +720,15 @@ def main():
         try:
             found, waited = wait_for_note(transcript, state.get("offset", 0), note, data.get("tool_use_id"))
         except (OSError, TypeError):
-            if not state.get("changed"):
+            if kind == "file" and not state.get("changed"):
                 save(path, {**state, "changed": True})
             return
         if found is None:
-            log_event(log_path, data, "refused", tool=tool, waited=waited)
+            log_event(log_path, data, "refused", tool=tool, kind=kind, waited=waited)
             emit(event, permissionDecision="deny", permissionDecisionReason=DENY.format(label=label))
             return
-        save(path, {**state, "open": True, "changed": True})
-        log_event(log_path, data, "note", text=found[:300], waited=waited)
+        save(path, {**state, "open": True, "changed": bool(state.get("changed") or kind == "file")})
+        log_event(log_path, data, "note", kind=kind, text=found[:300], waited=waited)
 
 
 if __name__ == "__main__":

@@ -72,7 +72,8 @@ class AskThenBuildTest(unittest.TestCase):
         with patch.dict(os.environ, self.env, clear=True):
             for tool, inputs, blocked in cases:
                 with self.subTest(tool=tool, inputs=inputs):
-                    self.assertEqual(gated(dict(tool_name=tool, tool_input=inputs, cwd=PROJECT)), blocked)
+                    result = gated(dict(tool_name=tool, tool_input=inputs, cwd=PROJECT))
+                    self.assertEqual(bool(result) if isinstance(blocked, bool) else result, blocked)
                     if matcher is not None:
                         self.assertIsNotNone(matcher.fullmatch(tool))
 
@@ -83,11 +84,10 @@ class AskThenBuildTest(unittest.TestCase):
 
     def test_reminder_asks_about_unapproved_changes_and_later_choices(self):
         context = self.submit()["additionalContext"]
-        for part in ("not enough for new behavior", "ask with the question card", "ask before you apply it",
-                     "only when you are about to change, delete or publish something",
-                     "never for reading, research or answers", "only once per request unless a change is refused",
-                     "one open question in plain text with no suggested answers", "depends on another open answer",
-                     "what the answer changes", "what you would do yourself"):
+        for part in ("New behavior, a design direction, a deletion or a release",
+                     "always needs the question card", "ask before you apply it", "right before the first change",
+                     "never for reading, research or answers", "one open question in plain text",
+                     "depends on another answer", "what the answer changes and what you would do"):
             self.assertIn(part, context)
 
     def test_answer_or_plan_opens_gate_until_next_request(self):
@@ -274,13 +274,17 @@ class AskThenBuildTest(unittest.TestCase):
                                "annotations": {"Hangi renk?": annotation}, **extra})
         log = self.home / "data/questions.jsonl"
         lines = log.read_text(encoding="utf-8").splitlines()
-        self.assertIn("Önerilen", lines[1])
         rows = [json.loads(line) for line in lines]
-        self.assertEqual(len(rows), len(cases) + 1)
-        self.assertEqual((rows[0]["question"], rows[0]["prompt_id"], rows[0]["recommended"]),
+        gate_rows = [row for row in rows if row["event"] == "gate"]
+        self.assertEqual(len(gate_rows), 1)
+        self.assertEqual((gate_rows[0]["open"], gate_rows[0]["why"]), (True, "approval"))
+        question_rows = [row for row in rows if row["event"] == "question"]
+        self.assertIn("Önerilen", lines[2])
+        self.assertEqual(len(question_rows), len(cases) + 1)
+        self.assertEqual((question_rows[0]["question"], question_rows[0]["prompt_id"], question_rows[0]["recommended"]),
                          ("Fallback?", None, None))
         self.assertEqual(log.stat().st_mode & 0o777, 0o600)
-        for row, (_, annotation, _, answer, result) in zip(rows[1:], cases):
+        for row, (_, annotation, _, answer, result) in zip(question_rows[1:], cases):
             with self.subTest(row=row):
                 self.assertRegex(row.pop("t"), r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$")
                 self.assertEqual(row, dict(session="s1", prompt_id="p1", event="question",
@@ -297,11 +301,13 @@ class AskThenBuildTest(unittest.TestCase):
         self.assertFalse(self.denied(extra={"prompt_id": "p1"}))
         self.assertFalse(self.denied())
         log = self.home / ".cache/askthenbuild/questions.jsonl"
-        refused, note = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
-        self.assertEqual((refused["event"], refused["tool"], refused["prompt_id"], refused["waited"]),
-                         ("refused", "Edit", "p1", 0.0))
-        self.assertEqual((note["event"], note["text"], note["prompt_id"], note["waited"]),
-                         ("note", line[:300], "p1", 0.0))
+        gate, refused, note = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual((gate["event"], gate["open"], gate["why"]), ("gate", False, "request"))
+        self.assertNotIn("prompt", gate)
+        self.assertEqual((refused["event"], refused["tool"], refused["kind"], refused["prompt_id"], refused["waited"]),
+                         ("refused", "Edit", "file", "p1", 0.0))
+        self.assertEqual((note["event"], note["kind"], note["text"], note["prompt_id"], note["waited"]),
+                         ("note", "file", line[:300], "p1", 0.0))
         log.unlink()
         log.mkdir()
         self.submit()
@@ -553,7 +559,7 @@ class AskThenBuildTest(unittest.TestCase):
             ("mcp__claude_ai_My_Connector__append_rows", {}, True),
             ("mcp__claude_ai_My_Connector__get_rows", {}, False),
             ("mcp__claude_ai_My_Connector__execute_sql", {"query": "CREATE TABLE items (id int)"}, True),
-            ("mcp__local__execute_sql", {"query": "CREATE TABLE items (id int)"}, False),
+            ("mcp__local__execute_sql", {"query": "CREATE TABLE items (id int)"}, True),
         ]:
             with self.subTest(tool=tool, inputs=inputs):
                 self.assertEqual(self.denied(tool, **inputs), blocked)
@@ -599,6 +605,198 @@ class AskThenBuildTest(unittest.TestCase):
         with patch("sys.stdin", io.StringIO('{"hook_event_name":"PreToolUse"}')):
             with patch("select.select", side_effect=OSError("stdin is not a socket")):
                 self.assertEqual(read_input(), {"hook_event_name": "PreToolUse"})
+
+    def test_command_start_quotes_help_dry_run_and_subshell(self):
+        cases = [
+            ("git merge-base --is-ancestor a b", None),
+            ("git merge-tree a b", None),
+            ("rg 'git push' docs/", None),
+            ('rg "git commit|git push" .', None),
+            ("git log --grep='git commit'", None),
+            ("gh pr create --help", None),
+            ("git push --dry-run", None),
+            ('rm "/tmp/a (1).txt"', None),
+            ("git push", "publish"),
+            ("cd x && git commit -m y", "publish"),
+            ('git commit -m "a (b); c"', "publish"),
+            ('bash -c "git push"', "publish"),
+            ('bash -lc "rm src/a.py"', "file"),
+            ("sh -c 'git commit -m x'", "publish"),
+            ("cd /tmp && bash -c 'git push'", None),
+            ("gh pr create --title x", "publish"),
+        ]
+        self.assert_gated_cases(("Bash", {"command": cmd}, expected) for cmd, expected in cases)
+
+    def test_inplace_conditions_interpreters_and_sql(self):
+        bash_cases = [
+            ("sed -i '' 's/a/b/' /tmp/f", None),
+            ("sed -i.bak 's/a/b/' /tmp/f", None),
+            ("sed -i.bak -e 's/a/b/' /tmp/a /tmp/b", None),
+            ("perl -pi -e 's/a/b/' /tmp/f", None),
+            ("sed -i '' 's/a/b/' src/f", "file"),
+            ("sed -i.bak -e 's/a/b/' /tmp/a src/b", "file"),
+            ("perl -pi -e 's/a/b/' src/f", "file"),
+            ("sed -i '' 's/a/b/'", "file"),
+            ("if [[ $a > 2 ]]; then echo ok; fi", None),
+            ("if (( a > b )); then echo ok; fi", None),
+            ("x=$(( a > b ))", None),
+            ("(( a > b )) && echo x > src/a.txt", "file"),
+            ("cat > /tmp/brief.md <<'EOF'\nopen(p, 'w')\nEOF", None),
+            ("cat > /tmp/x.py <<'EOF'\nopen('src/a.py', 'w')\nEOF\npython3 /tmp/x.py", "file"),
+        ]
+        self.assert_gated_cases(("Bash", {"command": cmd}, expected) for cmd, expected in bash_cases)
+        sql_cases = [
+            ("mcp__any__execute_sql", {"query": "select * from t where n ilike '%drop%'"}, None),
+            ("mcp__any__execute_sql", {"query": "select * from t -- drop table t"}, None),
+            ("mcp__any__execute_sql", {"query": "select /* delete from t */ 1"}, None),
+            ("mcp__any__execute_sql", {"query": "drop table t"}, "file"),
+            ("mcp__any__execute_sql", {"query": "EXECUTE 'DROP TABLE t'"}, "file"),
+            ("mcp__any__execute_sql", {"query": "DO 'BEGIN DELETE FROM t; END'"}, "file"),
+        ]
+        self.assert_gated_cases(sql_cases)
+
+    def test_escapes_and_script_deletes(self):
+        gated = runpy.run_path(str(HOOK))["gated"]
+        env = {"HOME": "/home/example", "USERPROFILE": "/home/example", "PATH": os.environ["PATH"]}
+        cases = [
+            ("rm $HOME/a.txt", "file"),
+            ("rm ${HOME}/.cache/a.txt", None),
+            ("echo x > $PWD/a.txt", "file"),
+            ("rm $UNKNOWN/a.txt", None),
+            ("/bin/rm -rf build", "file"),
+            ("/bin/rm -rf /tmp/x", None),
+            ("/usr/bin/git commit -m x", "publish"),
+            ("git -c user.name=a commit -m x", "publish"),
+            ("git --no-pager commit -m x", "publish"),
+            ("git -C /tmp/x -c user.name=a commit -m x", None),
+            (f"git -C {PROJECT} -c user.name=a push", "publish"),
+            ("git checkout existing.py", "publish"),
+            ("git checkout main-branch", None),
+            ("npm run deploy", "publish"),
+            ("pnpm run release", "publish"),
+            ("yarn run publish", "publish"),
+            ("bun run release:prod", "publish"),
+            ("./deploy.sh", "publish"),
+            ("bash scripts/release.sh", "publish"),
+            ("gh workflow run ci.yml", "publish"),
+            ("gh workflow run --help", None),
+            ('python3 -c "Path(\'src/a.py\').unlink()"', "file"),
+            ('python3 -c "Path(\'/tmp/a.py\').unlink()"', None),
+            ('python3 -c "Path(p).unlink()"', None),
+            ('python3 -c "Path(\'src/dir\').rmdir()"', "file"),
+            ('python3 -c "os.remove(\'src/a.py\')"', "file"),
+            ('python3 -c "os.unlink(\'/tmp/a.py\')"', None),
+            ('python3 -c "os.rename(\'/tmp/a\', \'src/b\')"', "file"),
+            ('python3 -c "os.replace(\'/tmp/a\', \'/tmp/b\')"', None),
+            ('python3 -c "shutil.rmtree(\'build\')"', "file"),
+            ('python3 -c "shutil.move(a, b)"', None),
+            ("python3 - <<'EOF'\nP = 'src/a.py'\nPath(P).unlink()\nEOF", "file"),
+            ("python3 - <<'EOF'\nP = '/tmp/a.py'\nPath(P).unlink()\nEOF", None),
+        ]
+        with patch.dict(os.environ, env, clear=True), patch("os.path.exists", side_effect=lambda p: p == f"{PROJECT}/existing.py"):
+            for cmd, expected in cases:
+                with self.subTest(cmd=cmd):
+                    self.assertEqual(gated(dict(tool_name="Bash", tool_input={"command": cmd}, cwd=PROJECT)), expected)
+
+    def test_any_mcp_operations_and_matcher(self):
+        hooks = json.loads((ROOT / "hooks/hooks.json").read_text(encoding="utf-8"))["hooks"]
+        matcher = re.compile(hooks["PreToolUse"][0]["matcher"])
+        for op in ("apply_migration", "deploy_edge_function", "merge_branch", "reset_branch", "delete_branch"):
+            tool = f"mcp__supabase_local__{op}"
+            self.assertIsNotNone(matcher.fullmatch(tool))
+            self.assert_gated_cases([(tool, {}, "file")])
+        self.assertIsNone(matcher.fullmatch("mcp__ccd_turn__update_plan"))
+        self.assert_gated_cases([("mcp__ccd_turn__update_plan", {}, None)])
+        self.submit()
+        env = {"CLAUDE_PLUGIN_OPTION_CONNECTORS": "false"}
+        self.assertFalse(self.denied("mcp__supabase_local__apply_migration", env=env))
+        self.assertFalse(self.denied("mcp__supabase_local__execute_sql", env=env, query="DROP TABLE t"))
+
+    def test_publish_kind_and_stop_behavior(self):
+        self.env["CLAUDE_PLUGIN_OPTION_QUESTION_LOG"] = "true"
+        self.submit()
+        self.assertTrue(self.denied("Bash", command="git push"))
+        self.note("Clear: pushing the already committed branch to origin.")
+        self.assertFalse(self.denied("Bash", command="git push"))
+        self.assertEqual(self.hook("Stop"), {})
+        self.assertFalse(self.denied("Edit", file_path=f"{PROJECT}/a.py"))
+        self.assertIn("additionalContext", self.hook("Stop"))
+        self.assert_gated_cases([("Bash", {"command": "echo x > src/a.txt && git push"}, "file")])
+        log = self.home / ".cache/askthenbuild/questions.jsonl"
+        rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([(r["event"], r.get("kind")) for r in rows],
+                         [("gate", None), ("refused", "publish"), ("note", "publish")])
+
+    def test_button_approval_approvals_and_gate_log(self):
+        self.env["CLAUDE_PLUGIN_OPTION_QUESTION_LOG"] = "true"
+        plugin = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+        self.assertNotIn("anywhere", plugin["userConfig"]["skip_phrase"]["description"].lower())
+        for prompt in ("do that", "please do", "Yes, please do!"):
+            self.submit()
+            self.assertEqual(self.submit(prompt), {})
+            self.assertFalse(self.denied())
+        # 9b: exact commit prompt and <create-pr-command>
+        for prompt in ("Çalışma ağacındaki değişiklikleri anlamlı bir mesajla commit edin.",
+                       "<create-pr-command>\nCreate PR"):
+            self.assertEqual(self.submit(prompt), {})
+            self.assertFalse(self.denied())
+        # 9a: valid two-line button reply after assistant question
+        self.note("Which option should I use? *`")
+        self.assertEqual(self.submit("Option A\nUse the blue theme"), {})
+        self.assertFalse(self.denied())
+        # Self already written to transcript + tool_result ignored
+        self.note("Proceed with migration?")
+        self.record({"type": "tool_result", "tool_use_id": "1", "content": "ok"}, type="user")
+        self.record({"type": "text", "text": "Yes, migrate\nApply to dev"}, type="user")
+        self.assertEqual(self.submit("Yes, migrate\nApply to dev"), {})
+        self.assertFalse(self.denied())
+        # Another real user message after assistant question breaks button
+        self.note("Proceed?")
+        self.record({"type": "text", "text": "Wait a second"}, type="user")
+        self.assertIn("additionalContext", self.submit("Option A\nApply now"))
+        self.assertTrue(self.denied())
+        # Sidechain assistant question ignored, non-question assistant ignored, invalid shapes ignored
+        self.note("Done.")
+        self.note("Sidechain question?", isSidechain=True)
+        self.assertIn("additionalContext", self.submit("Option A\nApply now"))
+        self.assertTrue(self.denied())
+        self.note("Which one?")
+        for bad in ("Single line", "Line 1\n\nLine 2", "L1\nL2\nL3", "A" * 61 + "\nB",
+                    "A\n" + "B" * 300, "Option?\nDetails", "Option\nDetails?",
+                    "Option:\nDetails", "Option,\nDetails",
+                    "Option A\n<pasted_content>x</pasted_content>"):
+            with self.subTest(bad=bad):
+                self.assertIn("additionalContext", self.submit(bad))
+                self.assertTrue(self.denied())
+        # Missing transcript fails closed (not button)
+        self.assertIn("additionalContext", self.submit("Option A\nApply now", transcript_path=str(self.home / "nope.jsonl")))
+        self.assertTrue(self.denied())
+        # Large transcript (>256 KB) with truncated first line
+        big = self.home / "big.jsonl"
+        with big.open("w", encoding="utf-8") as stream:
+            for _ in range(3000):
+                stream.write(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "x" * 100}]}}) + "\n")
+            stream.write(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "Ready?"}]}}) + "\n")
+        self.assertEqual(self.submit("Ship it\nDeploy now", transcript_path=str(big)), {})
+        self.assertFalse(self.denied())
+        # Verify gate log has all why values and no prompt text
+        log = self.home / ".cache/askthenbuild/questions.jsonl"
+        self.submit("Add dark mode, don't ask.")
+        rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if json.loads(line)["event"] == "gate"]
+        self.assertTrue({"skip", "approval", "button", "request"}.issubset({r["why"] for r in rows}))
+        for row in rows:
+            self.assertNotIn("prompt", row)
+
+    def test_commands_hidden_by_quotes_and_comments(self):
+        self.submit()
+        for command in ('git commit -m "add --help flag"', 'echo "$(rm -rf src)"', "# it's\ngit push\n# isn't",
+                        "if git push; then echo a; fi", "timeout 60 git push", "{ git push; }",
+                        "find . \\( -name a -o -name b \\) -delete"):
+            with self.subTest(command):
+                self.assertTrue(self.denied("Bash", command=command))
+        for command in ("perl -MList::Util=sum -e 'print 1' a.txt", 'echo "' + "\\" * 80 + "\n"):
+            with self.subTest(command):
+                self.assertFalse(self.denied("Bash", command=command))
 
 
 if __name__ == "__main__":

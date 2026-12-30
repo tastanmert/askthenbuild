@@ -19,7 +19,7 @@
     "skip_phrase": {
       "type": "string",
       "title": "Skip phrase",
-      "description": "Write this anywhere in a request to let Claude start without asking. Separate several phrases with a comma.",
+      "description": "Add this at the end of a sentence or before punctuation to let Claude start without asking. Separate several phrases with a comma.",
       "default": "don't ask"
     },
     "free_paths": {

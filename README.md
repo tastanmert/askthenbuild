@@ -53,17 +53,18 @@ You need `python3` 3.9 or later on your `PATH`. The plugin uses only the standar
 
 ## When it stays out of the way
 
-- **You say so.** Add `don't ask` to a request: "Add dark mode, don't ask." Claude lists its assumptions at the end.
-- **Short approvals.** "yes", "ok, go ahead" and similar replies leave the gate open.
+- **You say so.** Add `don't ask` at the end of a request or before punctuation: "Add dark mode, don't ask." Claude lists its assumptions at the end.
+- **Short approvals.** "yes", "ok, go ahead", "do that", "please do" and similar replies leave the gate open.
+- **Button replies.** Picking a two-line reply button after Claude asks a question, or triggering the built-in commit and create-PR actions, leaves the gate open without extra instructions.
 - **Nobody is there to answer.** Subagents and `claude -p` runs are never held.
-- **Scratch work.** Temporary folders, `~/.cache` and Claude's own plan files are free.
+- **Scratch work.** Temporary folders, `~/.cache` and Claude's own plan files are free, including `sed -i`/`perl -i` and script writes that target them. `--help` and git/publish `--dry-run` commands are free too.
 - **Something breaks.** If the hook fails or cannot read the transcript, it allows the change.
 
 ## What it holds back
 
 - `Edit`, `Write`, `MultiEdit` and `NotebookEdit`
-- Bash commands that write: redirects, `tee`, `sed -i`, `rm`, `mv`, `cp`, `rsync`, `find -delete`, `git commit`, `git push`, `git checkout -- .`, `git stash`, `gh pr merge`, `npm publish`, `vercel --prod`, `supabase db push` and similar
-- claude.ai connector tools that create, change or delete something, and SQL that writes
+- Bash commands that write or publish: redirects, `tee`, `sed -i`/`perl -i`, `rm`, `mv`, `cp`, `rsync`, `find -delete`, `git commit`, `git push`, `git checkout` on an existing file, `git stash`, `gh pr merge`, `gh workflow run`, `npm publish`, `npm run deploy`/`release`/`publish`, `./deploy.sh`, `vercel --prod`, `supabase db push`, inline script writes/deletes and similar. Turns that only run git/publish commands do not trigger the `My decisions:` reminder.
+- claude.ai connector tools that create, change or delete something, plus `execute_sql` (writing queries), `apply_migration`, `deploy_edge_function`, `merge_branch`, `reset_branch` and `delete_branch` on any MCP server
 
 ## Settings
 
@@ -74,19 +75,19 @@ Change these in `/config`, or with `claude plugin configure askthenbuild`.
 | `note_label` | `Clear` | The word before Claude's one-line note |
 | `skip_phrase` | `don't ask` | Lets Claude start without asking. Separate several with commas |
 | `free_paths` | empty | Folders where Claude may always write, separated by commas |
-| `connectors` | on | Also hold back connector tools |
-| `question_log` | off | Keeps the questions, your answers, the one-line notes and the refusals in `questions.jsonl` in the plugin's data folder, on this computer only |
+| `connectors` | on | Also hold back connector and database/branch MCP tools |
+| `question_log` | off | Keeps questions, answers, gate decisions (no prompt text), one-line notes and refusals in `questions.jsonl` in the plugin's data folder, on this computer only |
 
-The skip phrase counts only at the end of a sentence or before a comma, so "don't ask for my email in the form" does not trigger it.
+The skip phrase counts only at the end of a sentence or before punctuation, so "don't ask for my email in the form" does not trigger it.
 
 ## Limits
 
-- This is a working habit, not a security boundary. It recognises common ways to write a file from Bash. A script that writes files internally gets past it.
+- This is a working habit, not a security boundary. It recognises common ways to write, delete or publish from Bash and inline scripts, but a script with dynamic paths or another tool can still get past it.
 - Claude can call an unclear request clear. You see the line, so you can stop it there.
 - It checks once per request. Claude is told to stop and ask when a choice comes up later in the work, but the gate is already open by then and does not enforce it.
 - If you leave a session running and walk away, it may be waiting for your answer when you return. Use the skip phrase for those requests.
-- The hook reads the session transcript to find the line. If Claude Code changes that format, Claude may have to repeat the line or the gate may stop working. In rare cases the hook may wait up to 20 seconds for the transcript.
-- Each new request adds about 2,300 characters of instructions to the context.
+- The hook reads the session transcript to find the line and to detect button replies. If Claude Code changes that format, Claude may have to repeat the line or the gate may stop working. In rare cases the hook may wait up to 20 seconds for the transcript.
+- Each new request adds about 1,600 characters of instructions to the context.
 
 Tested on macOS. The unit tests also run on Linux. Windows is untested.
 

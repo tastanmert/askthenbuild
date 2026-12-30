@@ -9,7 +9,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__[0-9a-f]{8}-[0-9a-f-]{27}__.*|mcp__claude_ai_.*|mcp__claude-artifacts__.*",
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__[0-9a-f]{8}-[0-9a-f-]{27}__.*|mcp__claude_ai_.*|mcp__claude-artifacts__.*|mcp__.*__(?:execute_sql|apply_migration|deploy_edge_function|merge_branch|reset_branch|delete_branch)",
         "hooks": [
           { "type": "command", "command": "python3", "args": ["-I", "${CLAUDE_PLUGIN_ROOT}/hooks/askthenbuild.py"], "timeout": 30 }
         ]
