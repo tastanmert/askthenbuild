@@ -787,6 +787,47 @@ class AskThenBuildTest(unittest.TestCase):
         for row in rows:
             self.assertNotIn("prompt", row)
 
+    def test_repeated_run_for_one_message(self):
+        self.env["CLAUDE_PLUGIN_OPTION_QUESTION_LOG"] = "true"
+        question, button = "Which option?", "Option A is right\nUse the blue theme"
+        self.note(question)
+        # Same message twice: the approval stays, also when only spacing changed or text was added.
+        for i, second in enumerate((button, button.replace("\n", " "), button + "\nadded by the app", "added\n" + button)):
+            with self.subTest(second=second):
+                n = {"prompt_id": f"p{i}"}
+                self.assertEqual(self.submit(button, **n), {})
+                self.assertEqual(self.submit(second, **n), {})
+                self.assertFalse(self.denied())
+        # Same request twice: instructions once, gate still closed; the order does not matter for an approval.
+        self.assertIn("additionalContext", self.submit(prompt_id="k1"))
+        self.assertEqual(self.submit(prompt_id="k1"), {})
+        self.assertTrue(self.denied())
+        self.assertIn("additionalContext", self.submit(button.replace("\n", " "), prompt_id="k2"))
+        self.assertEqual(self.submit(button, prompt_id="k2"), {})
+        self.assertFalse(self.denied())
+        # An answer given between the two runs is kept.
+        self.submit(prompt_id="k3")
+        self.hook("PostToolUse", tool_name="AskUserQuestion", tool_response={"answers": {"Q?": "Blue"}})
+        self.submit(prompt_id="k3")
+        self.assertFalse(self.denied())
+        # A different message still closes the gate, even right after an approval in the same turn.
+        self.assertEqual(self.submit("ok", prompt_id="k4"), {})
+        self.assertIn("additionalContext", self.submit("ok, delete the old screens too", prompt_id="k4"))
+        self.assertTrue(self.denied())
+        # A new request, or the same one later, is handled as before.
+        self.submit("ok", prompt_id="k5")
+        self.assertIn("additionalContext", self.submit(prompt_id="k6"))
+        path = self.home / ".cache/askthenbuild/s1.json"
+        state = json.loads(path.read_text(encoding="utf-8"))
+        self.assertNotIn("dark", json.dumps(state))
+        path.write_text(json.dumps({**state, "at": state["at"] - 60}), encoding="utf-8")
+        self.assertIn("additionalContext", self.submit(prompt_id="k6"))
+        path.write_text(json.dumps({"prompt_id": "k6"}), encoding="utf-8")
+        self.assertIn("additionalContext", self.submit(prompt_id="k6"))
+        log = self.home / ".cache/askthenbuild/questions.jsonl"
+        events = [json.loads(line)["event"] for line in log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(events.count("repeat"), 7)
+
     def test_commands_hidden_by_quotes_and_comments(self):
         self.submit()
         for command in ('git commit -m "add --help flag"', 'echo "$(rm -rf src)"', "# it's\ngit push\n# isn't",

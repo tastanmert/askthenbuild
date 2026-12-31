@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Hold changes until the current request has a clear direction."""
 import ast
+import hashlib
 import json
 import os
 import re
@@ -56,6 +57,7 @@ SEP_IN_QUOTE = re.compile(r"[;&|()<>\n]")
 HEREDOC = re.compile(r"""<<-?\s*["']?(\w+)["']?[^\n]*\n(.*?)^\s*\1\s*$""", re.S | re.M)
 NOTE_WAIT = 2.0
 CALL_WAIT = 20.0
+REPEAT_WINDOW = 2.0
 AGENT_REPORT = re.compile(r"(?:Another Claude session sent a message:\s+)?<agent-message\b", re.I)
 DECISIONS = re.compile(r"^[ \t#*_>\-]*My decisions[*_]*[ \t]*(?::|$)", re.I | re.M)
 UNSURE = ("Not sure, show me an example", "Emin değilim, örnek göster")
@@ -653,6 +655,31 @@ def is_button_approval(raw_prompt, has_pasted, transcript):
     return False
 
 
+def fingerprint(text):
+    """Length and hash of the prompt, so its text is never stored."""
+    text = " ".join(text.split())
+    return [len(text), hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()]
+
+
+def same_prompt(before, prompt):
+    """True for the same text, or for one that only got something added before or after it."""
+    text, (length, digest) = " ".join(prompt.split()), before
+    if len(text) == length or (length >= 20 and len(text) > length):
+        return digest in (fingerprint(text[:length])[1], fingerprint(text[-length:])[1])
+    return False
+
+
+def previous_run(path, prompt_id):
+    """State left by a run for the same prompt moments ago; Claude Code can run the hook twice for one message."""
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+        if prompt_id and state["prompt_id"] == prompt_id and 0 <= time.time() - state["at"] <= REPEAT_WINDOW:
+            return state
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
 def emit(event, **fields):
     print(json.dumps({"hookSpecificOutput": {"hookEventName": event, **fields}}))
 
@@ -685,14 +712,25 @@ def main():
         button = not skip and not approval and is_button_approval(raw.strip(), has_pasted, transcript)
         why = "skip" if skip else "approval" if approval else "button" if button else "request"
         opened = why != "request"
+        prompt_id = data.get("prompt_id")
+        previous = previous_run(path, prompt_id)
+        if previous and same_prompt(previous["prompt"], prompt):
+            if opened and not previous["open"]:
+                save(path, {**previous, "open": True})
+            log_event(log_path, data, "repeat", open=opened or previous["open"], why=why)
+            return
         try:
             offset = os.path.getsize(transcript)
         except FileNotFoundError:
             offset = 0  # The first request can arrive before the transcript exists.
-        save(path, {"open": opened, "changed": False, "offset": offset})
+        state = {"open": opened, "changed": False, "offset": offset}
+        if prompt_id:
+            state.update(prompt_id=prompt_id, at=time.time(), prompt=fingerprint(prompt))
+        save(path, state)
         log_event(log_path, data, "gate", open=opened, why=why)
         cleanup(directory)
-        if skip or not opened:
+        reminded = previous and not previous["open"]  # The same turn already carries the instructions.
+        if skip or not (opened or reminded):
             emit(event, additionalContext=SKIP_CONTEXT if skip else CONTEXT.format(label=label))
         return
     tool = data.get("tool_name")
